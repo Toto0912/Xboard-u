@@ -6,6 +6,7 @@ use App\Jobs\RefreshNodeUsersJob;
 use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\User;
+use App\Support\NodeRosterLock;
 use App\Services\Plugin\HookManager;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -76,9 +77,7 @@ class NodeSyncService
 
     public static function pushNodeUsers(Server $server, bool $retryOnFailure = false): bool
     {
-        if (!self::isNodeOnline($server->id)) return false;
-        self::push($server->id, 'sync.users', ['users' => ServerService::getAvailableUsers($server)->all()], $retryOnFailure);
-        return true;
+        return self::publishRoster($server->id, false, $retryOnFailure);
     }
 
     /**
@@ -170,17 +169,23 @@ class NodeSyncService
      */
     public static function notifyFullSync(int $nodeId): void
     {
-        if (!self::isNodeOnline($nodeId))
-            return;
+        self::publishRoster($nodeId, true);
+    }
 
-        $node = Server::query()->useWritePdo()->find($nodeId);
-        if (!$node)
-            return;
+    private static function publishRoster(int $nodeId, bool $includeConfig, bool $retryOnFailure = false): bool
+    {
+        if (!self::isNodeOnline($nodeId)) return false;
 
-        self::push($nodeId, 'sync.config', ['config' => ServerService::buildNodeConfig($node)]);
-
-        $users = ServerService::getAvailableUsers($node)->toArray();
-        self::push($nodeId, 'sync.users', ['users' => $users]);
+        return NodeRosterLock::run($nodeId, static function () use ($nodeId, $includeConfig, $retryOnFailure) {
+            $node = Server::query()->useWritePdo()->find($nodeId);
+            if (!$node) return false;
+            if ($includeConfig) {
+                self::push($nodeId, 'sync.config', ['config' => ServerService::buildNodeConfig($node)]);
+            }
+            $users = ServerService::getAvailableUsers($node)->all();
+            self::push($nodeId, 'sync.users', ['users' => $users], $retryOnFailure);
+            return true;
+        });
     }
 
     /**

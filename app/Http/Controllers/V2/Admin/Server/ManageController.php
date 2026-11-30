@@ -85,7 +85,9 @@ class ManageController extends Controller
         if (isset($params['cdn_settings'])) {
             $params['cdn_settings']['enabled'] = (bool) ($params['cdn_settings']['enabled'] ?? false);
         }
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($request, $params) {
+        $originalGroups = $params['original_group_ids'] ?? null;
+        unset($params['original_group_ids']);
+        return DB::transaction(function () use ($request, $params, $originalGroups) {
             if (!empty($params['parent_id']) && ((int) $params['parent_id'] === (int) $request->input('id')
                 || !Server::query()->lockForUpdate()->find($params['parent_id'], ['id']))) {
                 return $this->fail([422, '请选择有效的父节点']);
@@ -93,6 +95,13 @@ class ManageController extends Controller
             if ($request->input('id')) {
                 $server = Server::query()->lockForUpdate()->find($request->input('id'));
                 if (!$server) return $this->fail([400202, '服务器不存在']);
+                if ($originalGroups !== null && array_key_exists('group_ids', $params)) {
+                    $expected = Server::normalizeGroupIds($originalGroups);
+                    $current = Server::normalizeGroupIds($server->group_ids);
+                    if (count($current) !== count($expected) || array_diff($expected, $current)) {
+                        return $this->fail([409, '该节点的权限组已被修改，请重新打开编辑窗口，确认最新权限组后再保存']);
+                    }
+                }
                 $server->update($params);
             } else {
                 Server::create($params);

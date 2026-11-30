@@ -155,6 +155,37 @@ class BatchNodeGroupsTest extends TestCase
         $this->getJson("$base/update/check")->assertOk()->assertJsonPath('data.current_version', 'v2.4.4');
     }
 
+    public function test_stale_editor_cannot_undo_batch_membership_changes(): void
+    {
+        $node = $this->node(101, [1, '7']);
+        $url = str_replace('batchUpdate', 'save', $this->url);
+        $form = ['id' => 101, 'type' => 'vless', 'host' => 'example.test', 'port' => 443,
+            'server_port' => 443, 'name' => 'renamed', 'rate' => 1, 'protocol_settings' => ['tls' => 0, 'network' => 'tcp']];
+        $this->batch('remove', [7], [101])->assertOk();
+        $this->postJson($url, $form)->assertOk();
+        $this->assertSame(['1'], $node->fresh()->group_ids);
+        $this->batch('add', [8], [101])->assertOk();
+        $this->postJson($url, ['name' => 'conflicting', 'group_ids' => [], 'original_group_ids' => [1]] + $form)
+            ->assertStatus(409);
+        $this->assertSame('renamed', $node->fresh()->name);
+        $this->assertSame(['1','8'], $node->fresh()->group_ids);
+        $this->postJson($url, ['group_ids' => [], 'original_group_ids' => ['8',1,1]] + $form)->assertOk();
+        $this->assertSame([], $node->fresh()->group_ids);
+        $this->postJson($url, ['group_ids' => [7], 'original_group_ids' => []] + $form)->assertOk();
+        $this->assertSame(['7'], $node->fresh()->group_ids);
+    }
+
+    public function test_roster_refresh_reloads_a_previously_fetched_node(): void
+    {
+        $old = $this->node(101, [7]);
+        User::withoutEvents(fn () => User::forceCreate(['group_id' => 7, 'plan_id' => 1,
+            'email' => 'old@example.test', 'uuid' => 'test7', 'password' => 'fixture',
+            'token' => 'old', 'transfer_enable' => 128, 'expired_at' => null]));
+        $this->batch('remove', [7], [101])->assertOk();
+        \App\Services\NodeSyncService::pushNodeUsers($old);
+        $this->assertSame([], end($this->messages)['data']['users']);
+    }
+
     public function test_failed_second_save_rolls_back_and_retry_notifies_once(): void
     {
         $a = $this->node(101, [1]);

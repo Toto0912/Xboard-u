@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '@/lib/api';
 import type { ServerGroupItem } from '@/api/serverGroup';
 import type { ServerMachineItem } from '@/api/serverMachine';
 import {
@@ -216,7 +217,14 @@ export function NodeEditorDialog({
     onSuccess: () => {
       toast.success(t('common.saveSuccess'));
       void queryClient.invalidateQueries({ queryKey: ['server-nodes'] });
+      void queryClient.invalidateQueries({ queryKey: ['server-groups'] });
       onOpenChange(false);
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['server-nodes'] });
+        onOpenChange(false);
+      }
     },
   });
 
@@ -310,7 +318,6 @@ export function NodeEditorDialog({
       custom_routes: customRoutes ?? [],
       transfer_enable: transferBytes,
       code: code.trim() || null,
-      group_ids: normalizeNumericIds(groupIds),
       tags,
       machine_id: machineId,
       enabled,
@@ -318,6 +325,15 @@ export function NodeEditorDialog({
       route_ids: normalizeNumericIds(routeIds),
       show: show ? 1 : 0,
     };
+
+    const selectedGroups = normalizeNumericIds(groupIds);
+    const originalGroups = normalizeNumericIds(editing?.group_ids);
+    if (!editing) {
+      payload.group_ids = selectedGroups;
+    } else if (selectedGroups.length !== originalGroups.length || selectedGroups.some((id) => !originalGroups.includes(id))) {
+      payload.group_ids = selectedGroups;
+      payload.original_group_ids = originalGroups;
+    }
 
     if (cdnSettings.server) {
       const settings = { ...cdnSettings.server.protocol_settings };
