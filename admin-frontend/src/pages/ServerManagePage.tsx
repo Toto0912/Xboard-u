@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -35,6 +35,8 @@ import {
   resetServerNodeTraffic,
   sortServerNodes,
   updateServerNode,
+  updateNodeGroups,
+  type GroupAction,
   type ServerNodeItem,
 } from '@/api/serverNode';
 import { fetchServerRoutes } from '@/api/serverRoute';
@@ -71,6 +73,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { formatBytes, getTrafficUsageTone } from '@/lib/format';
 import { PROTOCOL_LIST, PROTOCOL_MAP } from '@/lib/serverPresets';
+import { ApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 type SortKey = 'default' | 'id' | 'online';
@@ -103,6 +106,9 @@ export default function ServerManagePage() {
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
   const [batchResetOpen, setBatchResetOpen] = useState(false);
   const [batchMachineOpen, setBatchMachineOpen] = useState(false);
+  const [groupBatch, setGroupBatch] = useState<{ action: GroupAction; nodes: ServerNodeItem[] } | null>(null);
+  const [batchGroups, setBatchGroups] = useState<number[]>([]);
+  const groupSubmitting = useRef(false);
   const [batchMachineId, setBatchMachineId] = useState<string>('none');
 
   useEffect(() => {
@@ -199,6 +205,7 @@ export default function ServerManagePage() {
     setBatchDeleteOpen(false);
     setBatchResetOpen(false);
     setBatchMachineOpen(false);
+    setGroupBatch(null);
   }, [search, protocolFilter, groupFilter, machineFilter, statusFilter, sortKey, sortAsc, page, pageSize]);
 
   useEffect(() => {
@@ -273,6 +280,41 @@ export default function ServerManagePage() {
       invalidateNodes();
     },
   });
+
+  const resetGroupSelection = () => {
+    setGroupBatch(null);
+    setSelectedIds([]);
+    invalidateNodes();
+    void queryClient.invalidateQueries({ queryKey: ['server-groups'] });
+  };
+
+  const groupMutation = useMutation({
+    mutationFn: updateNodeGroups,
+    onSuccess: (counts, request) => {
+      toast.success(t(request.group_action === 'add' ? 'serverNode.groupAdded' : 'serverNode.groupRemoved', { ...counts }));
+      resetGroupSelection();
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        toast.error(t('serverNode.groupSelectionExpired'));
+        resetGroupSelection();
+      } else {
+        toast.error(error.message);
+      }
+    },
+    onSettled: () => { groupSubmitting.current = false; },
+  });
+
+  const preview = { changed: 0, empty: 0 };
+  for (const node of groupBatch?.nodes ?? []) {
+    const existing = node.group_ids ?? [];
+    if (groupBatch?.action === 'add') {
+      if (batchGroups.some((id) => !existing.includes(id))) preview.changed++;
+    } else if (existing.some((id) => batchGroups.includes(id))) {
+      preview.changed++;
+      if (existing.every((id) => batchGroups.includes(id))) preview.empty++;
+    }
+  }
 
   const batchDeleteMutation = useMutation({
     mutationFn: batchDeleteServerNodes,
@@ -489,6 +531,15 @@ export default function ServerManagePage() {
               <EyeOff className="mr-2 h-4 w-4" />
               {t('serverNode.batchHide')}
             </DropdownMenuItem>
+            {(['add', 'remove'] as const).map((action) => (
+              <DropdownMenuItem key={action} disabled={!selectedIds.length || groupMutation.isPending}
+                onClick={() => {
+                  setBatchGroups([]);
+                  setGroupBatch({ action, nodes: pagedNodes.filter((node) => selectedIds.includes(node.id)) });
+                }}>
+                {t(action === 'add' ? 'serverNode.addGroups' : 'serverNode.removeGroups')}
+              </DropdownMenuItem>
+            ))}
             <DropdownMenuItem
               disabled={selectedIds.length === 0}
               onClick={() => setBatchMachineOpen(true)}
@@ -895,6 +946,49 @@ export default function ServerManagePage() {
       />
 
       {/* Batch Bind Machine Dialog */}
+      <Dialog open={groupBatch !== null} onOpenChange={(open) => {
+        if (!open && !groupSubmitting.current) setGroupBatch(null);
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t(groupBatch?.action === 'add' ? 'serverNode.addGroups' : 'serverNode.removeGroups')}</DialogTitle>
+            <DialogDescription>{t('serverNode.groupPreview', {
+              selected: groupBatch?.nodes.length ?? 0, changed: preview.changed,
+            })}</DialogDescription>
+          </DialogHeader>
+          <div className="flex max-h-56 flex-wrap gap-3 overflow-y-auto">
+            {(groupsQuery.data ?? []).map((group) => (
+              <label key={group.id} className="flex items-center gap-1.5 text-sm">
+                <Checkbox checked={batchGroups.includes(group.id)} disabled={groupMutation.isPending}
+                  onCheckedChange={(checked) => setBatchGroups((ids) =>
+                    checked === true ? [...ids, group.id] : ids.filter((id) => id !== group.id))} />
+                {group.name}
+              </label>
+            ))}
+            {!groupsQuery.data?.length && <span>{t('serverGroup.empty')}</span>}
+          </div>
+          {groupBatch?.action === 'remove' && (
+            <p className={cn('text-sm', preview.empty > 0 && 'font-medium text-destructive')}>
+              {t('serverNode.groupEmptyWarning', { empty: preview.empty })}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={groupMutation.isPending} onClick={() => setGroupBatch(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={!batchGroups.length || !groupBatch?.nodes.length || groupMutation.isPending}
+              onClick={() => {
+                if (!groupBatch || groupSubmitting.current) return;
+                groupSubmitting.current = true;
+                groupMutation.mutate({ ids: groupBatch.nodes.map((node) => node.id),
+                  group_action: groupBatch.action, group_ids: batchGroups });
+              }}>
+              {t(groupBatch?.action === 'add' ? 'serverNode.addGroups' : 'serverNode.removeGroups')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={batchMachineOpen} onOpenChange={setBatchMachineOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>

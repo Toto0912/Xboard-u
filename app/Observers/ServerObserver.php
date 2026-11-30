@@ -29,7 +29,13 @@ class ServerObserver
 
         $this->afterCommit($server, function () use ($nodeId, $fullSync, $configChanged, $machineChanged, $machineId, $oldMachineId) {
             if ($fullSync) {
-                NodeSyncService::notifyFullSync($nodeId);
+                try {
+                    NodeSyncService::notifyFullSync($nodeId);
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::error('Node full sync failed after commit', [
+                        'node_id' => $nodeId, 'exception' => $e,
+                    ]);
+                }
             } elseif ($configChanged) {
                 NodeSyncService::notifyConfigUpdated($nodeId);
             }

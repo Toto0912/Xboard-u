@@ -189,5 +189,5 @@ return [
     | The only modification by laravel config
     |
     */
-    'version' => 'v2.4.3'
+    'version' => 'v2.4.4'
 ];

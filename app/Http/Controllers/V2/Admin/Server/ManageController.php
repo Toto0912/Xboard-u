@@ -245,6 +245,10 @@ class ManageController extends Controller
      */
     public function batchUpdate(Request $request)
     {
+        if ($request->hasAny(['group_action', 'group_ids'])) {
+            return $this->batchUpdateGroups($request);
+        }
+
         $params = $request->validate([
             'ids' => 'required|array',
             'ids.*' => 'integer',
@@ -286,6 +290,69 @@ class ManageController extends Controller
             Log::error($e);
             return $this->fail([500, '批量更新失败']);
         }
+    }
+
+    private function batchUpdateGroups(Request $request)
+    {
+        if ($request->hasAny(['show', 'enabled', 'machine_id'])) {
+            return $this->fail([422, '权限组不能与其他批量操作同时修改']);
+        }
+        $request->validate(['group_action' => 'required|string|in:add,remove']);
+        $ids = [];
+        foreach (['ids', 'group_ids'] as $field) {
+            $values = $request->input($field);
+            if (!is_array($values) || !array_is_list($values) || !$values) {
+                return $this->fail([422, "$field 必须为非空 ID 列表"]);
+            }
+            foreach ($values as $value) {
+                if ((!is_int($value) && !is_string($value)) || !ctype_digit((string) $value)
+                    || (int) $value <= 0 || (string) (int) $value !== ltrim((string) $value, '0')) {
+                    return $this->fail([422, "$field 中的 ID 必须为正整数"]);
+                }
+                $ids[$field][(int) $value] = (int) $value;
+            }
+        }
+        $nodeIds = array_values($ids['ids']);
+        $groupIds = array_values($ids['group_ids']);
+        if (count($nodeIds) > 500) {
+            return $this->fail([422, '一次最多选择 500 台节点']);
+        }
+        $add = $request->input('group_action') === 'add';
+        return DB::transaction(function () use ($nodeIds, $groupIds, $add) {
+            ServerGroup::acquireSqliteWriteLock();
+            $groups = ServerGroup::query()->whereIntegerInRaw('id', $groupIds)->orderBy('id')->sharedLock()->pluck('id');
+            $nodes = Server::query()->whereIntegerInRaw('id', $nodeIds)->orderBy('id')->lockForUpdate()->get();
+            $missingNodes = array_values(array_diff($nodeIds, $nodes->modelKeys()));
+            $missingGroups = array_values(array_diff($groupIds, $groups->all()));
+            if ($missingNodes || $missingGroups) {
+                return $this->fail([409, '选中的节点或权限组已不存在，请刷新后重新选择'], [
+                    'missing_node_ids' => $missingNodes, 'missing_group_ids' => $missingGroups,
+                ]);
+            }
+
+            $selected = array_map('strval', $groupIds);
+            $changed = $empty = 0;
+            foreach ($nodes as $node) {
+                $before = Server::normalizeGroupIds($node->group_ids);
+                $after = $add ? array_merge($before, array_diff($selected, $before))
+                    : array_values(array_diff($before, $selected));
+                if ($before === $after) {
+                    continue;
+                }
+                $node->group_ids = $after;
+                if (!$node->save()) {
+                    throw new \RuntimeException('保存节点权限组失败');
+                }
+                $changed++;
+                if (!$after) {
+                    $empty++;
+                }
+            }
+            return $this->success([
+                'selected_count' => count($nodeIds), 'changed_count' => $changed,
+                'unchanged_count' => count($nodeIds) - $changed, 'became_empty_count' => $empty,
+            ]);
+        }, 3);
     }
 
     /**

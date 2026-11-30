@@ -2,6 +2,7 @@
 namespace App\Http\Routes\V2;
 
 use App\Http\Controllers\V2\Admin\ConfigController;
+use App\Http\Controllers\V2\Admin\UpdateController;
 use App\Http\Controllers\V2\Admin\MailTemplateController;
 use App\Http\Controllers\V2\Admin\PlanController;
 use App\Http\Controllers\V2\Admin\Server\GroupController;
@@ -248,13 +249,8 @@ class AdminRoute
                 $router->any('/getAuditLog', [SystemController::class, 'getAuditLog']);
             });
 
-            // Update
-            // $router->group([
-            //     'prefix' => 'update'
-            // ], function ($router) {
-            //     $router->get('/check', [UpdateController::class, 'checkUpdate']);
-            //     $router->post('/execute', [UpdateController::class, 'executeUpdate']);
-            // });
+            // Report the deployed version. Upgrades are performed by the deployment tooling.
+            $router->get('update/check', [UpdateController::class, 'checkUpdate']);
 
             // Theme
             $router->group([

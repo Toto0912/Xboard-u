@@ -181,6 +181,28 @@ export async function batchUpdateServerNodes(payload: {
   return Boolean(res.data);
 }
 
+export type GroupAction = 'add' | 'remove';
+
+interface BatchGroupResult {
+  selected_count: number;
+  changed_count: number;
+  unchanged_count: number;
+  became_empty_count: number;
+}
+
+export async function updateNodeGroups(payload: {
+  ids: number[];
+  group_action: GroupAction;
+  group_ids: number[];
+}): Promise<BatchGroupResult> {
+  const result = await adminApiRequest<BatchGroupResult>('/server/manage/batchUpdate', {
+    method: 'POST',
+    body: payload,
+    silentError: true,
+  });
+  return result.data;
+}
+
 export async function resetServerNodeTraffic(id: number): Promise<boolean> {
   const res = await adminApiRequest<boolean>('/server/manage/resetTraffic', {
     method: 'POST',

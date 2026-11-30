@@ -24,6 +24,16 @@ class ServerGroup extends Model
         'updated_at' => 'timestamp'
     ];
 
+    public static function acquireSqliteWriteLock(): void
+    {
+        $group = new static();
+        if ($group->getConnection()->getDriverName() === 'sqlite') {
+            // SQLite ignores row locks. Start a write transaction without changing a row.
+            $group->getConnection()->table($group->getTable())->whereRaw('1 = 0')
+                ->update(['id' => \Illuminate\Support\Facades\DB::raw('id')]);
+        }
+    }
+
     public function users(): HasMany
     {
         return $this->hasMany(User::class, 'group_id', 'id');
