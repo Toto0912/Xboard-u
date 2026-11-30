@@ -54,7 +54,7 @@ class ServerObserver
             if ($machineId) {
                 $this->notifyMachineChange(null, $machineId);
             } else {
-                NodeSyncService::push($nodeId, 'sync.users', ['users' => []]);
+                NodeSyncService::notifyStandaloneNodeDeleted($nodeId);
             }
         });
     }

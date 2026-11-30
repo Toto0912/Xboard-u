@@ -81,6 +81,45 @@ class NodeUserAuthorizationTest extends TestCase
         $this->assertSame([1 => 'add', 'add', 'remove', 'remove', 'remove', 'remove', 'remove', 'remove'], $actions);
     }
 
+    public function test_delayed_deltas_use_current_credentials_and_all_current_node_groups(): void
+    {
+        $this->onlineNode();
+        $user = $this->user(51);
+        $revoked = $this->user(52);
+        $newUuid = '00000000-0000-4000-8000-999999999999';
+        User::whereKey($user->id)->update(['group_id' => 8, 'uuid' => $newUuid, 'speed_limit' => 35]);
+        User::whereKey($revoked->id)->update(['banned' => true]);
+
+        $events = [];
+        Redis::shouldReceive('publish')->andReturnUsing(function ($channel, $message) use (&$events) {
+            $events[] = json_decode($message, true)['data'];
+            return 1;
+        });
+        // A queued removal for group 7 arrives after the user gained access via group 8.
+        $this->assertSame(1, NodeSyncService::notifyUsersRemovedFromGroup([$user->id, $revoked->id], 7));
+        NodeSyncService::notifyUserChanged($revoked);
+        $this->assertSame(['action' => 'remove', 'users' => [['id' => 52]]], $events[0]);
+        $this->assertSame(['action' => 'add', 'users' => [[
+            'id' => 51, 'uuid' => $newUuid, 'speed_limit' => 35, 'device_limit' => 3,
+        ]]], $events[1]);
+        $this->assertSame($events[0], $events[2]);
+        $this->assertCount(3, $events);
+    }
+
+    public function test_batch_revocation_rechecks_each_chunk_and_preserves_a_renewed_account(): void
+    {
+        $this->onlineNode();
+        $this->user(501);
+        $events = [];
+        Redis::shouldReceive('publish')->andReturnUsing(function ($channel, $message) use (&$events) {
+            $data = json_decode($message, true)['data'];
+            $events[] = [$data['action'], array_column($data['users'], 'id')];
+            return 1;
+        });
+        $this->assertSame(1, NodeSyncService::notifyUsersRemovedFromGroup(range(1, 502), 7, true));
+        $this->assertSame([['remove', range(1, 500)], ['remove', [502]], ['add', [501]]], $events);
+    }
+
     public function test_admin_omitted_cleared_and_replaced_plans_update_node_access(): void
     {
         Bus::fake([NodeUserSyncJob::class]);

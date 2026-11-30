@@ -85,38 +85,8 @@ class NodeSyncService
      */
     public static function notifyUserChanged(User $user): void
     {
-        if (!$user->group_id)
-            return;
-
-        // Filters receive the entire roster and can make different decisions for each node.
-        if (HookManager::hasHook('server.users.get')) {
-            self::notifyUsersUpdatedByGroup($user->group_id);
-            return;
-        }
-
-        $servers = Server::whereInGroup($user->group_id)->useWritePdo()->get();
-        foreach ($servers as $server) {
-            if (!self::isNodeOnline($server->id))
-                continue;
-
-            if ($user->isAvailable()) {
-                self::push($server->id, 'sync.user.delta', [
-                    'action' => 'add',
-                    'users' => [
-                        [
-                            'id' => $user->id,
-                            'uuid' => $user->uuid,
-                            'speed_limit' => $user->speed_limit,
-                            'device_limit' => $user->device_limit,
-                        ]
-                    ],
-                ]);
-            } else {
-                self::push($server->id, 'sync.user.delta', [
-                    'action' => 'remove',
-                    'users' => [['id' => $user->id]],
-                ]);
-            }
+        if ($user->group_id) {
+            self::syncUserIdsInGroup([$user->id], $user->group_id);
         }
     }
 
@@ -132,28 +102,45 @@ class NodeSyncService
         if ($normalizedIds === [] || $groupId <= 0) {
             return 0;
         }
+        return self::syncUserIdsInGroup($normalizedIds, $groupId, $retryOnFailure);
+    }
+
+    private static function syncUserIdsInGroup(array $ids, int $groupId, bool $retryOnFailure = false): int
+    {
+        // Plugins can base their decision on other users in the same roster.
         if (HookManager::hasHook('server.users.get')) {
             return self::notifyUsersUpdatedByGroup($groupId, $retryOnFailure);
         }
 
-        $servers = Server::whereInGroup($groupId)->useWritePdo()->get();
-        $notifiedNodes = 0;
+        $notified = 0;
+        foreach (Server::whereInGroup($groupId)->useWritePdo()->pluck('id') as $nodeId) {
+            if (!self::isNodeOnline($nodeId)) continue;
 
-        foreach ($servers as $server) {
-            if (!self::isNodeOnline($server->id)) {
-                continue;
-            }
+            $sent = NodeRosterLock::run($nodeId, static function () use ($nodeId, $ids, $retryOnFailure) {
+                $node = Server::query()->useWritePdo()->find($nodeId);
+                if (!$node) return false;
 
-            foreach (array_chunk($normalizedIds, 500) as $chunk) {
-                self::push($server->id, 'sync.user.delta', [
-                    'action' => 'remove',
-                    'users' => array_map(fn (int $id): array => ['id' => $id], $chunk),
-                ], $retryOnFailure);
-            }
-            $notifiedNodes++;
+                foreach (array_chunk($ids, 500) as $chunk) {
+                    $authorized = ServerService::getAuthorizedUserRows($node, $chunk);
+                    $removed = array_values(array_diff($chunk, $authorized->pluck('id')->all()));
+                    if ($removed) {
+                        self::push($nodeId, 'sync.user.delta', [
+                            'action' => 'remove',
+                            'users' => array_map(static fn (int $id) => ['id' => $id], $removed),
+                        ], $retryOnFailure);
+                    }
+                    if ($authorized->isNotEmpty()) {
+                        self::push($nodeId, 'sync.user.delta', [
+                            'action' => 'add',
+                            'users' => $authorized->all(),
+                        ], $retryOnFailure);
+                    }
+                }
+                return true;
+            });
+            if ($sent) $notified++;
         }
-
-        return $notifiedNodes;
+        return $notified;
     }
 
     /**
@@ -170,6 +157,15 @@ class NodeSyncService
     public static function notifyFullSync(int $nodeId): void
     {
         self::publishRoster($nodeId, true);
+    }
+
+    public static function notifyStandaloneNodeDeleted(int $nodeId): void
+    {
+        NodeRosterLock::run($nodeId, static function () use ($nodeId) {
+            if (Server::query()->useWritePdo()->whereKey($nodeId)->exists()) return false;
+            self::push($nodeId, 'sync.users', ['users' => []]);
+            return true;
+        });
     }
 
     private static function publishRoster(int $nodeId, bool $includeConfig, bool $retryOnFailure = false): bool

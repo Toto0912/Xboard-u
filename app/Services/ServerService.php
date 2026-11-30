@@ -114,14 +114,24 @@ class ServerService
      * @param array $groupIds
      * @return Collection
      */
-    public static function getAvailableUsers(Server $node)
+    public static function getAvailableUsers(Server $node): Collection
+    {
+        if (empty($node->group_ids)) return collect();
+        $users = self::getAuthorizedUserRows($node);
+        // Filter the complete roster and normalize sparse keys for REST and WebSocket clients.
+        return collect(HookManager::filter('server.users.get', $users, $node))->values();
+    }
+
+    /** Unfiltered primary-database authorization rows for a full roster or a batch of delta IDs. */
+    public static function getAuthorizedUserRows(Server $node, ?array $ids = null): Collection
     {
         $groupIds = $node->group_ids ?? [];
         if (empty($groupIds)) {
             return collect();
         }
-        $users = User::toBase()->useWritePdo()
+        return User::toBase()->useWritePdo()
             ->whereIn('group_id', $groupIds)
+            ->when($ids !== null, fn ($query) => $query->whereIntegerInRaw('id', $ids))
             ->whereNotNull('plan_id')
             ->whereRaw('u + d < transfer_enable')
             ->where(function ($query) {
@@ -136,8 +146,6 @@ class ServerService
                 'device_limit'
             ])
             ->get();
-        // Filtering can retain sparse keys. REST and WebSocket consumers both expect a JSON list.
-        return collect(HookManager::filter('server.users.get', $users, $node))->values();
     }
 
     // 获取路由规则
