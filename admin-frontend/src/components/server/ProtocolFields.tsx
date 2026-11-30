@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { x25519 } from '@noble/curves/ed25519.js';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Dices, KeyRound, Loader2, RotateCcw } from 'lucide-react';
+import { AlertTriangle, Dices, KeyRound, Loader2, RotateCcw, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   generateEchKey,
@@ -35,6 +36,36 @@ import {
   TUIC_ALPN_OPTIONS,
   UTLS_FINGERPRINTS,
 } from '@/lib/serverPresets';
+
+function KeyPairRow({ children, label, onGenerate }: {
+  children: ReactNode;
+  label: string;
+  onGenerate?: (publicKey: string, privateKey: string) => void;
+}) {
+  const { t } = useTranslation();
+  const generate = () => {
+    if (!onGenerate) return;
+    try {
+      const { publicKey, secretKey } = x25519.keygen();
+      const encode = (key: Uint8Array) => btoa(String.fromCharCode(...key))
+        .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+      onGenerate(encode(publicKey), encode(secretKey));
+    } catch {
+      toast.error(t('serverNode.keyGenerationFailed'));
+    }
+  };
+  return (
+    <div className="flex items-end gap-2">
+      <div className="grid min-w-0 flex-1 grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
+      {onGenerate && (
+        <Button type="button" variant="outline" size="icon" className="mb-0.5 shrink-0"
+          title={label} aria-label={label} onClick={generate}>
+          <RotateCw aria-hidden="true" />
+        </Button>
+      )}
+    </div>
+  );
+}
 
 interface ProtocolFieldsProps {
   protocol: ServerProtocolType;
@@ -279,7 +310,11 @@ export function ProtocolFields({
             </div>
           )}
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <KeyPairRow
+          label={t('serverNode.generateRealityKeys')}
+          onGenerate={side === 'client' ? undefined : (public_key, private_key) =>
+            patchNested('reality_settings', { public_key, private_key })}
+        >
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">Public Key</Label>
             <Input
@@ -298,7 +333,7 @@ export function ProtocolFields({
               />
             </div>
           )}
-        </div>
+        </KeyPairRow>
         <div className="flex items-end gap-2">
           <div className="flex-1 space-y-1.5">
             <Label className="text-xs text-muted-foreground">Short ID</Label>
@@ -503,7 +538,14 @@ export function ProtocolFields({
               />
             </div>
             {Boolean((settings.encryption as { enabled?: boolean })?.enabled) && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <KeyPairRow
+                label={t('serverNode.generateVlessKeys')}
+                onGenerate={side !== 'shared' ? undefined : (publicKey, privateKey) =>
+                  patchNested('encryption', {
+                    encryption: `mlkem768x25519plus.native.0rtt.${publicKey}`,
+                    decryption: `mlkem768x25519plus.native.600s.${privateKey}`,
+                  })}
+              >
                 {side !== 'server' && (
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">Encryption (Client)</Label>
@@ -528,7 +570,7 @@ export function ProtocolFields({
                     />
                   </div>
                 )}
-              </div>
+              </KeyPairRow>
             )}
           </div>
         </>
