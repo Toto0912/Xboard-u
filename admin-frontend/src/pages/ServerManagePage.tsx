@@ -10,6 +10,8 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FolderMinus,
+  FolderPlus,
   GripVertical,
   Loader2,
   MoreHorizontal,
@@ -531,12 +533,13 @@ export default function ServerManagePage() {
               <EyeOff className="mr-2 h-4 w-4" />
               {t('serverNode.batchHide')}
             </DropdownMenuItem>
-            {(['add', 'remove'] as const).map((action) => (
+            {([['add', FolderPlus], ['remove', FolderMinus]] as const).map(([action, Icon]) => (
               <DropdownMenuItem key={action} disabled={!selectedIds.length || groupMutation.isPending}
                 onClick={() => {
                   setBatchGroups([]);
                   setGroupBatch({ action, nodes: pagedNodes.filter((node) => selectedIds.includes(node.id)) });
                 }}>
+                <Icon className="mr-2 h-4 w-4" aria-hidden="true" />
                 {t(action === 'add' ? 'serverNode.addGroups' : 'serverNode.removeGroups')}
               </DropdownMenuItem>
             ))}
