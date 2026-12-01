@@ -58,6 +58,17 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+export function getExpiryTextClass(expiredAt: number | null | undefined, now: number): string {
+  if (expiredAt === null || expiredAt === undefined) return '';
+  const raw = Number(expiredAt);
+  if (!Number.isFinite(raw) || raw <= 0) return '';
+  const ts = raw > 1e12 ? Math.floor(raw / 1000) : raw;
+  const remaining = ts - now;
+  if (remaining <= 3 * 86400) return 'text-rose-600 dark:text-rose-400';
+  if (remaining <= 7 * 86400) return 'text-orange-600 dark:text-orange-400';
+  return '';
+}
+
 export interface TrafficUsageTone {
   level: 'normal' | 'warning' | 'danger';
   pct: number;
@@ -84,7 +95,7 @@ export function getTrafficUsageTone(usedBytes: number, totalBytes: number): Traf
       level: 'danger',
       pct,
       barClass: 'bg-rose-500',
-      textClass: 'text-rose-600 dark:text-rose-400 font-medium',
+      textClass: 'text-rose-600 dark:text-rose-400',
     };
   }
 
@@ -93,7 +104,7 @@ export function getTrafficUsageTone(usedBytes: number, totalBytes: number): Traf
       level: 'warning',
       pct,
       barClass: 'bg-amber-500',
-      textClass: 'text-amber-600 dark:text-amber-400 font-medium',
+      textClass: 'text-amber-600 dark:text-amber-400',
     };
   }
 

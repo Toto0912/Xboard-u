@@ -11,7 +11,7 @@ import {
   ShoppingBag,
   Users,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 import { fetchNotices, type NoticeItem } from '@/api/notice';
@@ -29,7 +29,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
-import { formatBytes, formatDate, getTrafficUsageTone } from '@/lib/format';
+import { formatBytes, formatDate, getExpiryTextClass, getTrafficUsageTone } from '@/lib/format';
 import { getUserSettings } from '@/lib/settings';
 import { cn } from '@/lib/utils';
 
@@ -40,6 +40,12 @@ export default function DashboardPage() {
 
   const [subscribeOpen, setSubscribeOpen] = useState(false);
   const [selectedNotice, setSelectedNotice] = useState<NoticeItem | null>(null);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const subscribeQuery = useQuery({
     queryKey: ['user-subscribe'],
@@ -65,6 +71,7 @@ export default function DashboardPage() {
   const remainingBytes = Math.max(0, totalBytes - usedBytes);
   const trafficTone = getTrafficUsageTone(usedBytes, totalBytes);
   const usedPct = trafficTone.pct;
+  const expiryTextClass = getExpiryTextClass(sub?.expired_at, now);
 
   const hasPlan = Boolean(sub?.plan_id && sub?.plan);
 
@@ -205,13 +212,15 @@ export default function DashboardPage() {
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">
                       {t('dashboard.usedTraffic')}:{' '}
-                      <strong className={cn('font-mono text-foreground', trafficTone.textClass)}>
+                      <strong className={cn('font-mono', trafficTone.textClass || 'text-foreground')}>
                         {formatBytes(usedBytes)}
                       </strong>
                     </span>
                     <span className="font-mono text-muted-foreground">
-                      <span className={trafficTone.textClass}>{usedPct.toFixed(1)}%</span> ·{' '}
-                      {t('dashboard.totalTraffic')}: {formatBytes(totalBytes)}
+                      <span className={cn(trafficTone.textClass && 'font-medium', trafficTone.textClass)}>
+                        {usedPct.toFixed(1)}%
+                      </span>{' '}
+                      · {t('dashboard.totalTraffic')}: {formatBytes(totalBytes)}
                     </span>
                   </div>
                   <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
@@ -231,7 +240,7 @@ export default function DashboardPage() {
                   </div>
                   <div className="rounded-lg border bg-muted/20 p-2.5">
                     <div className="text-muted-foreground">{t('dashboard.expiredAt')}</div>
-                    <div className="mt-1 font-mono text-sm font-semibold">
+                    <div className={cn('mt-1 font-mono text-sm font-semibold', expiryTextClass)}>
                       {sub?.expired_at ? formatDate(sub.expired_at) : t('common.permanent')}
                     </div>
                   </div>
