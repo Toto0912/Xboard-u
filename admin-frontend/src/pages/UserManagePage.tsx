@@ -602,6 +602,7 @@ export default function UserManagePage() {
                   const totalBytes = Number(u.transfer_enable ?? 0);
                   const trafficTone = getTrafficUsageTone(usedBytes, totalBytes);
                   const pct = Math.round(trafficTone.pct);
+                  const expiry = u.expired_at ? new Date(u.expired_at * 1000) : null;
 
                   return (
                     <tr key={u.id} className="hover:bg-muted/30">
@@ -662,8 +663,13 @@ export default function UserManagePage() {
                         )}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs">{formatBytes(totalBytes)}</td>
-                      <td className={cn("px-3 py-3 text-xs", getExpiryTextClass(u.expired_at, now))}>
-                        {u.expired_at ? formatTimestamp(u.expired_at) : t('giftCard.permanent')}
+                      <td className={cn('whitespace-nowrap px-3 py-3 text-xs', getExpiryTextClass(u.expired_at, now))}>
+                        {expiry ? (
+                          <>
+                            <span className="block">{expiry.toLocaleDateString()}</span>
+                            <span className="block">{expiry.toLocaleTimeString()}</span>
+                          </>
+                        ) : t('giftCard.permanent')}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs">
                         {getPanelSettings().currency_symbol}{Number(u.balance ?? 0).toFixed(2)}

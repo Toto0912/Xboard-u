@@ -314,6 +314,7 @@ export function Calendar(props: CalendarProps) {
               key={`${year}-${month}-${offset}`}
               className={cn(
                 'w-[252px] space-y-2.5',
+                numberOfMonths === 1 && 'min-w-full',
                 numberOfMonths === 2 && offset === 1 && 'sm:border-l sm:pl-4 sm:w-[268px]',
               )}
             >
@@ -409,7 +410,7 @@ export function Calendar(props: CalendarProps) {
                     <div
                       key={idx}
                       className={cn(
-                        'flex h-8 w-9 items-center justify-center',
+                        'flex h-8 items-center justify-center',
                         isInRange && 'bg-accent text-accent-foreground',
                         isInRange && colIdx === 0 && 'rounded-l-md',
                         isInRange && colIdx === 6 && 'rounded-r-md',

@@ -40,8 +40,8 @@ export function formatTimestamp(ts: number | string | null | undefined): string 
 export function getExpiryTextClass(expiredAt: number | null, now: number): string {
   if (expiredAt) {
     const remaining = expiredAt - now;
-    if (remaining <= 3 * 86400) return 'text-rose-600 dark:text-rose-400 font-medium';
-    if (remaining <= 7 * 86400) return 'text-orange-600 dark:text-orange-400 font-medium';
+    if (remaining <= 3 * 86400) return 'text-rose-600 dark:text-rose-400';
+    if (remaining <= 7 * 86400) return 'text-orange-600 dark:text-orange-400';
   }
   return 'text-muted-foreground';
 }

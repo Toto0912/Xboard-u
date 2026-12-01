@@ -112,7 +112,7 @@ export function DateTimePicker({
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent className="w-[22rem] max-w-[calc(100vw-1rem)] p-0" align="start" collisionPadding={8}>
         {presets && presets.length > 0 && (
           <div className="flex flex-wrap gap-1.5 border-b px-3 py-2.5">
             {presets.map((preset) => (
