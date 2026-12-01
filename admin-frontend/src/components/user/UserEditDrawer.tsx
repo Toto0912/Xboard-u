@@ -5,7 +5,7 @@ import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { PlanRecord } from '@/api/plan';
 import { updateUser, type UserRecord } from '@/api/user';
-import { DateTimePicker, type DateTimePreset } from '@/components/shared/DateTimePicker';
+import { DateTimePicker, formatLocalDateTime, type DateTimePreset } from '@/components/shared/DateTimePicker';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -34,12 +34,7 @@ interface UserEditDrawerProps {
 }
 
 function toDatetimeLocal(ts: number | null | undefined): string {
-  if (!ts) return '';
-  const d = new Date(ts * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())}`;
+  return ts ? formatLocalDateTime(new Date(ts * 1000)) : '';
 }
 
 function bytesToGbInput(bytes: number | null | undefined): string {
@@ -134,7 +129,6 @@ export function UserEditDrawer({
     changed('commission_balance', Number(commissionBalance) || 0, user.commission_balance ?? 0);
     if ('balance' in payload) payload.expected_balance = user.balance ?? 0;
     if ('commission_balance' in payload) payload.expected_commission_balance = user.commission_balance ?? 0;
-    // The picker only displays minutes. Preserve original seconds when the date was not edited.
     if (expiredAt !== toDatetimeLocal(user.expired_at)) {
       payload.expired_at = expiredAt ? Math.floor(Date.parse(expiredAt) / 1000) : null;
     }
@@ -313,8 +307,8 @@ export function UserEditDrawer({
                       getValue: () => {
                         const d = new Date();
                         d.setMonth(d.getMonth() + 1);
-                        d.setHours(23, 59, 0, 0);
-                        return toDatetimeLocal(Math.floor(d.getTime() / 1000));
+                        d.setHours(23, 59, 59, 0);
+                        return formatLocalDateTime(d);
                       },
                     },
                     {
@@ -322,8 +316,8 @@ export function UserEditDrawer({
                       getValue: () => {
                         const d = new Date();
                         d.setMonth(d.getMonth() + 3);
-                        d.setHours(23, 59, 0, 0);
-                        return toDatetimeLocal(Math.floor(d.getTime() / 1000));
+                        d.setHours(23, 59, 59, 0);
+                        return formatLocalDateTime(d);
                       },
                     },
                     {
@@ -331,8 +325,8 @@ export function UserEditDrawer({
                       getValue: () => {
                         const d = new Date();
                         d.setFullYear(d.getFullYear() + 1);
-                        d.setHours(23, 59, 0, 0);
-                        return toDatetimeLocal(Math.floor(d.getTime() / 1000));
+                        d.setHours(23, 59, 59, 0);
+                        return formatLocalDateTime(d);
                       },
                     },
                   ] satisfies DateTimePreset[]

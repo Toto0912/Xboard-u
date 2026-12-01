@@ -12,8 +12,8 @@ function formatYmd(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
-function formatYmdHm(d: Date): string {
-  return `${formatYmd(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+export function formatLocalDateTime(d: Date): string {
+  return `${formatYmd(d)}T${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
 function parseYmd(val?: string): Date | undefined {
@@ -24,9 +24,9 @@ function parseYmd(val?: string): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
-function parseYmdHm(val?: string): Date | undefined {
+function parseLocalDateTime(val?: string): Date | undefined {
   if (!val) return undefined;
-  const m = val.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  const m = val.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return parseYmd(val);
   const d = new Date(
     Number(m[1]),
@@ -34,6 +34,7 @@ function parseYmdHm(val?: string): Date | undefined {
     Number(m[3]),
     Number(m[4]),
     Number(m[5]),
+    Number(m[6] ?? 0),
   );
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
@@ -63,45 +64,22 @@ export function DateTimePicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
 
-  const parsed = useMemo(() => parseYmdHm(value), [value]);
+  const parsed = useMemo(() => parseLocalDateTime(value), [value]);
   const hour = parsed ? parsed.getHours() : 23;
   const minute = parsed ? parsed.getMinutes() : 59;
+  const second = parsed ? parsed.getSeconds() : 59;
 
   const hours = useMemo(() => Array.from({ length: 24 }, (_, i) => i), []);
   const minutes = useMemo(() => Array.from({ length: 60 }, (_, i) => i), []);
   const hourOptions = useMemo(() => hours.map((h) => ({ value: h, label: pad2(h) })), [hours]);
   const minuteOptions = useMemo(() => minutes.map((m) => ({ value: m, label: pad2(m) })), [minutes]);
 
-  const handleDateSelect = (date: Date) => {
-    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour, minute);
-    onChange(formatYmdHm(next));
+  const setDateTime = (date: Date, h: number, m: number, sec: number) => {
+    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate(), h, m, sec);
+    onChange(formatLocalDateTime(next));
   };
 
-  const handleHourChange = (nextHour: number) => {
-    const base = parsed ?? new Date();
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate(),
-      nextHour,
-      parsed ? parsed.getMinutes() : 0,
-    );
-    onChange(formatYmdHm(next));
-  };
-
-  const handleMinuteChange = (nextMinute: number) => {
-    const base = parsed ?? new Date();
-    const next = new Date(
-      base.getFullYear(),
-      base.getMonth(),
-      base.getDate(),
-      parsed ? parsed.getHours() : 0,
-      nextMinute,
-    );
-    onChange(formatYmdHm(next));
-  };
-
-  const displayValue = parsed ? formatYmdHm(parsed).replace('T', ' ') : '';
+  const displayValue = parsed ? formatLocalDateTime(parsed).replace('T', ' ') : '';
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -156,9 +134,9 @@ export function DateTimePicker({
           </div>
         )}
 
-        <Calendar mode="single" selected={parsed} onSelect={handleDateSelect} />
+        <Calendar mode="single" selected={parsed} onSelect={(date) => setDateTime(date, hour, minute, second)} />
 
-        <div className="flex items-center justify-between gap-2 border-t px-3 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5">
           <div className="flex items-center gap-1.5">
             <Clock className="h-3.5 w-3.5 text-muted-foreground" />
             <PickerSelect
@@ -166,7 +144,7 @@ export function DateTimePicker({
               value={hour}
               displayLabel={pad2(hour)}
               options={hourOptions}
-              onChange={handleHourChange}
+              onChange={(h) => setDateTime(parsed ?? new Date(), h, minute, second)}
               side="top"
               triggerClassName="h-7 font-mono"
               menuClassName="min-w-[68px] font-mono"
@@ -177,7 +155,18 @@ export function DateTimePicker({
               value={minute}
               displayLabel={pad2(minute)}
               options={minuteOptions}
-              onChange={handleMinuteChange}
+              onChange={(m) => setDateTime(parsed ?? new Date(), hour, m, second)}
+              side="top"
+              triggerClassName="h-7 font-mono"
+              menuClassName="min-w-[68px] font-mono"
+            />
+            <span className="font-mono text-xs text-muted-foreground">:</span>
+            <PickerSelect
+              ariaLabel={t('common.datePicker.second')}
+              value={second}
+              displayLabel={pad2(second)}
+              options={minuteOptions}
+              onChange={(sec) => setDateTime(parsed ?? new Date(), hour, minute, sec)}
               side="top"
               triggerClassName="h-7 font-mono"
               menuClassName="min-w-[68px] font-mono"
@@ -190,7 +179,7 @@ export function DateTimePicker({
               variant="ghost"
               size="sm"
               className="h-7 px-2 text-xs"
-              onClick={() => onChange(formatYmdHm(new Date()))}
+              onClick={() => onChange(formatLocalDateTime(new Date()))}
             >
               {t('common.datePicker.now')}
             </Button>

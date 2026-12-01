@@ -1,1 +1,0 @@
-import{t,Q as o}from"./index-DxftIT2g.js";async function c(r){try{return await navigator.clipboard.writeText(r),t.success(o.t("common.copied")),!0}catch{return t.error(o.t("common.copyFailed")),!1}}export{c};

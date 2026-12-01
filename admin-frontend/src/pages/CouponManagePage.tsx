@@ -24,7 +24,7 @@ import {
 import { fetchPlans, PLAN_PERIOD_KEYS, LEGACY_PERIOD_MAP } from '@/api/plan';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { DataTablePagination } from '@/components/shared/DataTablePagination';
-import { DateTimePicker } from '@/components/shared/DateTimePicker';
+import { DateTimePicker, formatLocalDateTime } from '@/components/shared/DateTimePicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -48,14 +48,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { getPanelSettings } from '@/lib/settings';
 import { formatCurrency, formatTimestamp, parseCents } from '@/lib/format';
-
-function toDatetimeLocal(ts: number): string {
-  const d = new Date(ts * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())}`;
-}
 
 function fromDatetimeLocal(str: string): number {
   const ms = Date.parse(str);
@@ -166,8 +158,8 @@ export default function CouponManagePage() {
     setCode('');
     setType(1);
     setValueInput('');
-    setStartedAt(toDatetimeLocal(now));
-    setEndedAt(toDatetimeLocal(now + 30 * 86400));
+    setStartedAt(formatLocalDateTime(new Date(now * 1000)));
+    setEndedAt(formatLocalDateTime(new Date((now + 30 * 86400) * 1000)));
     setLimitUse('');
     setLimitUsePerUser('');
     setLimitPeriods([]);
@@ -184,8 +176,8 @@ export default function CouponManagePage() {
     setValueInput(
       coupon.type === 1 ? String(coupon.value / 100) : String(coupon.value),
     );
-    setStartedAt(toDatetimeLocal(coupon.started_at));
-    setEndedAt(toDatetimeLocal(coupon.ended_at));
+    setStartedAt(formatLocalDateTime(new Date(coupon.started_at * 1000)));
+    setEndedAt(formatLocalDateTime(new Date(coupon.ended_at * 1000)));
     setLimitUse(coupon.limit_use != null ? String(coupon.limit_use) : '');
     setLimitUsePerUser(
       coupon.limit_use_with_user != null ? String(coupon.limit_use_with_user) : '',

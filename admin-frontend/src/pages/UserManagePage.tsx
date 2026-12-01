@@ -43,7 +43,7 @@ import {
 } from '@/api/user';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { DataTablePagination } from '@/components/shared/DataTablePagination';
-import { DateTimePicker, type DateTimePreset } from '@/components/shared/DateTimePicker';
+import { DateTimePicker, formatLocalDateTime, type DateTimePreset } from '@/components/shared/DateTimePicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -76,7 +76,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { UserEditDrawer } from '@/components/user/UserEditDrawer';
 import { UserTrafficLogsDialog } from '@/components/user/UserTrafficLogsDialog';
 import { getPanelSettings } from '@/lib/settings';
-import { formatBytes, formatTimestamp, getTrafficUsageTone, parseCents } from '@/lib/format';
+import { formatBytes, formatTimestamp, getExpiryTextClass, getTrafficUsageTone, parseCents } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 interface AdvancedFilterRow {
@@ -262,6 +262,12 @@ export default function UserManagePage() {
       invalidate();
     },
   });
+
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Math.floor(Date.now() / 1000)), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const users = usersQuery.data?.data ?? [];
   const total = usersQuery.data?.total ?? 0;
@@ -656,7 +662,7 @@ export default function UserManagePage() {
                         )}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs">{formatBytes(totalBytes)}</td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">
+                      <td className={cn("px-3 py-3 text-xs", getExpiryTextClass(u.expired_at, now))}>
                         {u.expired_at ? formatTimestamp(u.expired_at) : t('giftCard.permanent')}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs">
@@ -826,9 +832,8 @@ export default function UserManagePage() {
                         getValue: () => {
                           const d = new Date();
                           d.setMonth(d.getMonth() + 1);
-                          d.setHours(23, 59, 0, 0);
-                          const pad = (n: number) => String(n).padStart(2, '0');
-                          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                          d.setHours(23, 59, 59, 0);
+                          return formatLocalDateTime(d);
                         },
                       },
                       {
@@ -836,9 +841,8 @@ export default function UserManagePage() {
                         getValue: () => {
                           const d = new Date();
                           d.setMonth(d.getMonth() + 3);
-                          d.setHours(23, 59, 0, 0);
-                          const pad = (n: number) => String(n).padStart(2, '0');
-                          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                          d.setHours(23, 59, 59, 0);
+                          return formatLocalDateTime(d);
                         },
                       },
                       {
@@ -846,9 +850,8 @@ export default function UserManagePage() {
                         getValue: () => {
                           const d = new Date();
                           d.setFullYear(d.getFullYear() + 1);
-                          d.setHours(23, 59, 0, 0);
-                          const pad = (n: number) => String(n).padStart(2, '0');
-                          return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                          d.setHours(23, 59, 59, 0);
+                          return formatLocalDateTime(d);
                         },
                       },
                     ] satisfies DateTimePreset[]
