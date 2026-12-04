@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V1\Server;
 use App\Http\Controllers\Controller;
 use App\Services\DeviceStateService;
 use App\Services\ServerService;
+use App\Support\PanelDnsRoute;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\JsonResponse;
@@ -49,7 +50,14 @@ class UniProxyController extends Controller
     public function config(Request $request)
     {
         $node = $this->getNodeInfo($request);
+        $supported = $request->header('X-Xboard-DNS-Resolve') === '1';
+        PanelDnsRoute::observe($node, $supported);
         $response = ServerService::buildNodeConfig($node);
+        $resolve = collect($response['routes'] ?? [])->where('action', 'resolve');
+        if ($resolve->isNotEmpty() && (!$supported || !PanelDnsRoute::supportsTransport($node))) {
+            return response()->json(['message' => 'This configuration requires sing-box DNS resolve support.'], 409,
+                ['X-Xboard-Config-Error' => 'dns_resolve_unsupported']);
+        }
 
         $response['base_config'] = [
             'push_interval' => (int) admin_setting('server_push_interval', 60),

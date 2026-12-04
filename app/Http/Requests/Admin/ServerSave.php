@@ -264,6 +264,7 @@ class ServerSave extends FormRequest
             'original_group_ids' => 'sometimes|array',
             'original_group_ids.*' => 'integer|min:1',
             'route_ids' => 'nullable|array',
+            'route_ids.*' => 'integer|min:1',
             'parent_id' => 'nullable|integer',
             'machine_id' => 'nullable|integer',
             'enabled' => 'nullable|boolean',

@@ -803,6 +803,7 @@ export function NodeEditorDialog({
                             <label key={r.id} className="flex items-center gap-1.5 text-xs">
                               <Checkbox
                                 checked={checked}
+                                disabled={!checked && r.action === 'dns'}
                                 onCheckedChange={(c) =>
                                   setRouteIds(
                                     c
@@ -811,7 +812,7 @@ export function NodeEditorDialog({
                                   )
                                 }
                               />
-                              <span>{r.remarks}</span>
+                              <span>{r.remarks}{(r.action === 'dns' || r.action === 'resolve') && <span className="ml-1 text-muted-foreground">· {t(`serverRoute.actions.${r.action}`)}</span>}</span>
                             </label>
                           );
                         })

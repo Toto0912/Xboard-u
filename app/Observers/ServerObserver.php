@@ -8,6 +8,19 @@ use App\Services\ServerService;
 
 class ServerObserver
 {
+    public function saving(Server $server): void
+    {
+        if (!$server->isDirty(['route_ids', 'machine_id', 'type', 'protocol_settings', 'cdn_settings', 'enabled'])) return;
+        $ids = $server->route_ids ?? [];
+        if (!$ids || ($server->isDirty('enabled') && !$server->enabled && !$server->isDirty(['route_ids','machine_id','type','protocol_settings','cdn_settings']))) return;
+        $before = $server->getOriginal('route_ids') ?? [];
+        $sameBinding = $server->exists && !$server->isDirty(['machine_id', 'type', 'protocol_settings', 'cdn_settings'])
+            && !($server->isDirty('enabled') && $server->enabled);
+        $rules = \App\Models\ServerRoute::query()->whereIn('id', $ids)->whereIn('action', ['resolve','dns'])->get()
+            ->reject(fn ($rule) => $rule->action === 'dns' && $sameBinding && in_array($rule->id, $before));
+        \App\Support\PanelDnsRoute::checkNode($server, $rules);
+    }
+
     public function created(Server $server): void
     {
         $machineId = $server->machine_id;

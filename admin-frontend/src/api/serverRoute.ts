@@ -1,6 +1,6 @@
 import { adminApiRequest } from '@/lib/api';
 
-export type ServerRouteAction = 'block' | 'direct' | 'dns' | 'proxy';
+export type ServerRouteAction = 'block' | 'direct' | 'dns' | 'resolve' | 'proxy';
 
 export interface ServerRouteItem {
   id: number;

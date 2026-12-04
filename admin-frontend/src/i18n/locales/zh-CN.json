@@ -510,7 +510,8 @@
     "actions": {
       "block": "禁止 (Block)",
       "direct": "直连 (Direct)",
-      "dns": "DNS 解析",
+      "dns": "旧 DNS 规则（请确认后迁移到转发或指定 DNS）",
+      "resolve": "指定 DNS 解析（sing-box）",
       "proxy": "代理出站 (Proxy)"
     }
   },

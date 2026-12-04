@@ -295,6 +295,8 @@ class ManageController extends Controller
                 }
             });
             return $this->success(true);
+        } catch (\App\Exceptions\ApiException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '批量更新失败']);

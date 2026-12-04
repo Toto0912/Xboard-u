@@ -73,6 +73,12 @@ class NodeRegistry
      */
     public static function send(int $nodeId, string $event, array $data): bool
     {
+        // A machine connection multiplexes different kernels. Negotiate a
+        // resolver-bearing snapshot on each authenticated child's REST pull.
+        if ($event === 'sync.config' && collect($data['config']['routes'] ?? [])->contains('action', 'resolve')) {
+            $event = 'config.pending';
+            $data = ['node_id' => $nodeId];
+        }
         $conn = self::get($nodeId);
         if (!$conn || (isset($conn->wsOwner) && Cache::get("node_ws_alive:{$nodeId}") !== $conn->wsOwner)) {
             return false;

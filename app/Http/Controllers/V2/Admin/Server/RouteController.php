@@ -5,6 +5,8 @@ namespace App\Http\Controllers\V2\Admin\Server;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\ServerRoute;
+use App\Models\Server;
+use App\Support\PanelDnsRoute;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 
@@ -20,10 +22,11 @@ class RouteController extends Controller
 
     public function save(Request $request)
     {
+        if ($request->input('action') === 'dns') throw new ApiException('旧 DNS 规则仅供查看或解除绑定。若原用途是按出站标签转发，请选择转发；指定解析器请选择新版 DNS 解析。', 422);
         $params = $request->validate([
             'remarks' => 'required',
             'match' => 'required|array',
-            'action' => 'required|in:block,direct,dns,proxy',
+            'action' => 'required|in:block,direct,resolve,proxy',
             'action_value' => 'nullable'
         ], [
             'remarks.required' => '备注不能为空',
@@ -31,7 +34,20 @@ class RouteController extends Controller
             'action.required' => '动作类型不能为空',
             'action.in' => '动作类型参数有误'
         ]);
-        $params['match'] = array_filter($params['match']);
+        $params['match'] = array_values(array_filter($params['match']));
+        if ($params['action'] === 'resolve') {
+            if (!$params['match']) throw new ApiException('匹配值不能为空', 422);
+            $params['action_value'] = PanelDnsRoute::validate($params['match'], $params['action_value'] ?? null);
+            if ($id = $request->input('id')) {
+                foreach (Server::query()->select(['id','name','route_ids','machine_id','type','protocol_settings','cdn_settings'])->cursor() as $node) {
+                    if (in_array($id, $node->route_ids ?? [])) {
+                        $proposed = new ServerRoute(['action' => 'resolve']);
+                        $proposed->id = $id;
+                        PanelDnsRoute::checkNode($node, [$proposed]);
+                    }
+                }
+            }
+        }
         // TODO: remove on 1.8.0
         if ($request->input('id')) {
             try {

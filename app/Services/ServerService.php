@@ -152,7 +152,8 @@ class ServerService
     public static function getRoutes(array $routeIds)
     {
         $routes = ServerRoute::query()->useWritePdo()->select(['id', 'match', 'action', 'action_value'])->whereIn('id', $routeIds)->get();
-        return $routes;
+        $indexed = $routes->keyBy('id');
+        return collect($routeIds)->unique()->map(fn ($id) => $indexed->get($id))->filter()->values();
     }
 
     /**

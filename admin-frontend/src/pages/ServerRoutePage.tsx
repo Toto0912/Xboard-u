@@ -36,6 +36,7 @@ import { Textarea } from '@/components/ui/textarea';
 const ACTION_BADGE_MAP: Record<ServerRouteAction, string> = {
   block: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30',
   direct: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+  resolve: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
   dns: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30',
   proxy: 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30',
 };
@@ -137,7 +138,7 @@ export default function ServerRoutePage() {
       toast.error(t('serverRoute.matchRequired'));
       return;
     }
-    const needsActionValue = action === 'dns' || action === 'proxy';
+    const needsActionValue = action === 'resolve' || action === 'proxy';
     saveMutation.mutate({
       ...(editing ? { id: editing.id } : {}),
       remarks: trimmedRemarks,
@@ -185,7 +186,8 @@ export default function ServerRoutePage() {
             <SelectItem value="all">{t('common.all')}</SelectItem>
             <SelectItem value="block">{t('serverRoute.actions.block')}</SelectItem>
             <SelectItem value="direct">{t('serverRoute.actions.direct')}</SelectItem>
-            <SelectItem value="dns">{t('serverRoute.actions.dns')}</SelectItem>
+            <SelectItem value="resolve">{t('serverRoute.actions.resolve')}</SelectItem>
+                    <SelectItem value="dns">{t('serverRoute.actions.dns')}</SelectItem>
             <SelectItem value="proxy">{t('serverRoute.actions.proxy')}</SelectItem>
           </SelectContent>
         </Select>
@@ -340,13 +342,14 @@ export default function ServerRoutePage() {
                   <SelectContent>
                     <SelectItem value="block">{t('serverRoute.actions.block')}</SelectItem>
                     <SelectItem value="direct">{t('serverRoute.actions.direct')}</SelectItem>
-                    <SelectItem value="dns">{t('serverRoute.actions.dns')}</SelectItem>
+                    <SelectItem value="resolve">{t('serverRoute.actions.resolve')}</SelectItem>
+                    <SelectItem value="dns" disabled>{t('serverRoute.actions.dns')}</SelectItem>
                     <SelectItem value="proxy">{t('serverRoute.actions.proxy')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
 
-              {(action === 'dns' || action === 'proxy') && (
+              {(action === 'resolve' || action === 'proxy') && (
                 <div className="space-y-1.5">
                   <Label htmlFor="route-action-value">{t('serverRoute.actionValue')}</Label>
                   <Input
@@ -354,7 +357,7 @@ export default function ServerRoutePage() {
                     value={actionValue}
                     onChange={(e) => setActionValue(e.target.value)}
                     placeholder={
-                      action === 'dns'
+                      action === 'resolve'
                         ? t('serverRoute.actionValueDnsPlaceholder')
                         : t('serverRoute.actionValueProxyPlaceholder')
                     }
