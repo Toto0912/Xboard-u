@@ -60,6 +60,7 @@ export interface ServerNodeItem {
   group_ids?: number[] | null;
   groups?: Array<{ id: number; name: string }>;
   route_ids?: number[] | null;
+  dns_capability_pending?: boolean;
   parent_id?: number | null;
   machine_id?: number | null;
   show: boolean | number;

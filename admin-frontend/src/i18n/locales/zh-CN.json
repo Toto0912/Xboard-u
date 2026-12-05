@@ -577,6 +577,9 @@
     }
   },
   "serverNode": {
+    "pendingDns": "等待此节点在当前机器上确认支持指定 DNS 解析。",
+    "raiseRoute": "提高规则优先级",
+    "lowerRoute": "降低规则优先级",
     "pageSubtitle": "管理所有节点，包括添加、删除、编辑等操作。",
     "create": "添加节点",
     "createTitle": "新建节点",

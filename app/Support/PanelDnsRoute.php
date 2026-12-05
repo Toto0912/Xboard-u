@@ -25,7 +25,14 @@ final class PanelDnsRoute
 
     public static function supportsTransport(Server $node): bool
     {
-        return data_get($node->serverConnection(), 'protocol_settings.network') !== 'xhttp';
+        $settings = $node->serverConnection()['protocol_settings'] ?? [];
+        $network = strtolower(trim((string) ($settings['network'] ?? '')));
+        return ServerTransport::canonicalNetwork($network, 'singbox') !== 'xhttp';
+    }
+
+    public static function confirmed(Server $node): bool
+    {
+        return self::supportsTransport($node) && (bool) Cache::get(self::key($node));
     }
 
     public static function checkNode(Server $node, $rules): void
@@ -34,7 +41,7 @@ final class PanelDnsRoute
             if ($rule->action === 'dns') {
                 throw new ApiException("节点 {$node->name} 使用旧 DNS 规则 #{$rule->id}。请确认原用途并改为转发或指定 DNS。", 422);
             }
-            if ($rule->action === 'resolve' && (!Cache::get(self::key($node)) || !self::supportsTransport($node))) {
+            if ($rule->action === 'resolve' && !self::confirmed($node)) {
                 throw new ApiException("节点 {$node->name} (#{$node->id}) 尚未确认支持规则 #{$rule->id} 的指定 DNS 解析。请使用已上报能力的 sing-box 节点。", 422);
             }
         }
@@ -55,8 +62,9 @@ final class PanelDnsRoute
             throw ValidationException::withMessages(['action_value' => '请输入 UDP DNS 服务器 IP 和有效端口，IPv6 带端口时使用方括号。']);
         }
         foreach ($match as $item) {
-            $domain = is_string($item) ? preg_replace('/^\*\./', '', trim($item)) : '';
+            $domain = is_string($item) ? trim($item) : '';
             if (preg_match('/^geosite:(?!\.)[a-z0-9_!@.-]+(?<!\.)$/iD', $domain) && !str_contains($domain, '..')) continue;
+            $domain = preg_replace('/^\*\./', '', $domain);
             if (!$domain || !filter_var($domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) || filter_var($domain, FILTER_VALIDATE_IP) || preg_match('/^[\d.]+$/D', $domain)) {
                 throw ValidationException::withMessages(['match' => '指定 DNS 仅支持域名、域名后缀或 GeoSite。']);
             }

@@ -349,6 +349,12 @@ export default function ServerRoutePage() {
                 </Select>
               </div>
 
+              {editing?.action === 'dns' && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="legacy-route-value">{t('serverRoute.actions.dns')} · {t('serverRoute.actionValue')}</Label>
+                  <Input id="legacy-route-value" readOnly value={editing.action_value ?? ''} />
+                </div>
+              )}
               {(action === 'resolve' || action === 'proxy') && (
                 <div className="space-y-1.5">
                   <Label htmlFor="route-action-value">{t('serverRoute.actionValue')}</Label>

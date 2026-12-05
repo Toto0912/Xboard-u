@@ -38,8 +38,9 @@ class RouteController extends Controller
         if ($params['action'] === 'resolve') {
             if (!$params['match']) throw new ApiException('匹配值不能为空', 422);
             $params['action_value'] = PanelDnsRoute::validate($params['match'], $params['action_value'] ?? null);
-            if ($id = $request->input('id')) {
-                foreach (Server::query()->select(['id','name','route_ids','machine_id','type','protocol_settings','cdn_settings'])->cursor() as $node) {
+            $id = $request->input('id');
+            if ($id && ServerRoute::whereKey($id)->value('action') !== 'resolve') {
+                foreach (Server::query()->where('enabled', true)->select(['id','name','route_ids','machine_id','type','protocol_settings','cdn_settings'])->cursor() as $node) {
                     if (in_array($id, $node->route_ids ?? [])) {
                         $proposed = new ServerRoute(['action' => 'resolve']);
                         $proposed->id = $id;

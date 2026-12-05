@@ -577,6 +577,9 @@
     }
   },
   "serverNode": {
+    "pendingDns": "Waiting for this node to confirm DNS resolver support on the current machine.",
+    "raiseRoute": "Move rule up",
+    "lowerRoute": "Move rule down",
     "pageSubtitle": "Manage all proxy nodes, including creation, editing, and deployment.",
     "create": "Add Node",
     "createTitle": "Add Node",

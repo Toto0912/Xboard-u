@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowLeftRight,
+  ChevronUp,
   ChevronDown,
   Info,
   Loader2,
@@ -791,6 +792,26 @@ export function NodeEditorDialog({
 
                   <div className="space-y-1.5">
                     <Label className="text-xs text-muted-foreground">{t('serverNode.routes')}</Label>
+                    {editing?.dns_capability_pending && <p className="text-xs text-muted-foreground">{t('serverNode.pendingDns')}</p>}
+                    {routeIds.length > 0 && <ol className="space-y-1">
+                      {routeIds.map((id, index) => (
+                        <li key={id} className="flex items-center gap-2 text-xs">
+                          <span className="flex-1">{index + 1}. {routes.find(r => r.id === id)?.remarks ?? `#${id}`}</span>
+                          {([-1, 1] as const).map(offset => (
+                            <Button key={offset} type="button" size="icon" variant="ghost" className="h-7 w-7"
+                              aria-label={t(offset < 0 ? 'serverNode.raiseRoute' : 'serverNode.lowerRoute')}
+                              disabled={index + offset < 0 || index + offset >= routeIds.length}
+                              onClick={() => {
+                                const next = [...routeIds];
+                                [next[index], next[index + offset]] = [next[index + offset], next[index]];
+                                setRouteIds(next);
+                              }}>
+                              {offset < 0 ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            </Button>
+                          ))}
+                        </li>
+                      ))}
+                    </ol>}
                     <div className="flex flex-wrap gap-3 rounded-lg border bg-[var(--input-bg)] p-3">
                       {routes.length === 0 ? (
                         <span className="text-xs text-muted-foreground">

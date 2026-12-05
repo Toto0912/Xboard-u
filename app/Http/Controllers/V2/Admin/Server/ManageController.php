@@ -20,10 +20,15 @@ class ManageController extends Controller
         $nodes = ServerService::getAllServers();
         $groupIds = $nodes->flatMap(fn ($node) => $node->group_ids ?? [])->unique()->all();
         $groups = ServerGroup::whereIn('id', $groupIds)->get(['name', 'id'])->keyBy('id');
-        $servers = $nodes->map(function ($item) use ($groups) {
+        $routeIds = $nodes->flatMap(fn ($node) => $node->route_ids ?? [])->unique()->values();
+        $resolverIds = $routeIds->isEmpty() ? [] : \App\Models\ServerRoute::whereIn('id', $routeIds)
+            ->where('action', 'resolve')->pluck('id')->all();
+        $servers = $nodes->map(function ($item) use ($groups, $resolverIds) {
             $item['groups'] = collect($item['group_ids'] ?? [])->map(fn ($id) => $groups->get($id))
                 ->filter()->sortBy('id')->values();
             $data = $item->makeVisible('cdn_settings')->toArray();
+            $data['dns_capability_pending'] = array_intersect($item->route_ids ?? [], $resolverIds)
+                && !\App\Support\PanelDnsRoute::confirmed($item);
             if (\App\Support\Hysteria2PortHopping::isHy2($data, $data['type'])) {
                 $data['server_port'] = \App\Support\Hysteria2PortHopping::serverPort($data);
                 if (isset($data['cdn_settings']['server'])) {

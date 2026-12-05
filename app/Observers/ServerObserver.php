@@ -12,12 +12,13 @@ class ServerObserver
     {
         if (!$server->isDirty(['route_ids', 'machine_id', 'type', 'protocol_settings', 'cdn_settings', 'enabled'])) return;
         $ids = $server->route_ids ?? [];
-        if (!$ids || ($server->isDirty('enabled') && !$server->enabled && !$server->isDirty(['route_ids','machine_id','type','protocol_settings','cdn_settings']))) return;
+        if (!$ids || $server->enabled === false) return;
         $before = $server->getOriginal('route_ids') ?? [];
         $sameBinding = $server->exists && !$server->isDirty(['machine_id', 'type', 'protocol_settings', 'cdn_settings'])
             && !($server->isDirty('enabled') && $server->enabled);
         $rules = \App\Models\ServerRoute::query()->whereIn('id', $ids)->whereIn('action', ['resolve','dns'])->get()
-            ->reject(fn ($rule) => $rule->action === 'dns' && $sameBinding && in_array($rule->id, $before));
+            ->reject(fn ($rule) => in_array($rule->id, $before)
+                && ($rule->action === 'dns' ? $sameBinding : \App\Support\PanelDnsRoute::supportsTransport($server)));
         \App\Support\PanelDnsRoute::checkNode($server, $rules);
     }
 
@@ -40,7 +41,15 @@ class ServerObserver
         $machineId = $server->machine_id;
         $oldMachineId = $before->machine_id;
 
-        $this->afterCommit($server, function () use ($nodeId, $fullSync, $configChanged, $machineChanged, $machineId, $oldMachineId) {
+        $resetDns = $server->wasChanged('machine_id')
+            || ($server->wasChanged(['type', 'protocol_settings', 'cdn_settings'])
+                && \App\Support\PanelDnsRoute::supportsTransport($before) !== \App\Support\PanelDnsRoute::supportsTransport($server));
+        $after = $resetDns ? clone $server : null;
+        $this->afterCommit($server, function () use ($before, $after, $resetDns, $nodeId, $fullSync, $configChanged, $machineChanged, $machineId, $oldMachineId) {
+            if ($resetDns) {
+                \App\Support\PanelDnsRoute::observe($before, false);
+                \App\Support\PanelDnsRoute::observe($after, false);
+            }
             if ($fullSync) {
                 try {
                     NodeSyncService::notifyFullSync($nodeId);

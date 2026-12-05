@@ -28,6 +28,36 @@ class PanelDnsRouteTest extends TestCase
         admin_setting(['server_ws_enable' => 0, 'server_token' => 'local-server-token']);
     }
 
+    public function test_bound_resolver_can_be_maintained_offline_and_requires_fresh_negotiation(): void
+    {
+        $manage = $this->adminPath();
+        $route = str_replace('/manage', '/route', $manage);
+        $rule = \App\Models\ServerRoute::create(['remarks'=>'resolve','action'=>'resolve','match'=>['example.test'],'action_value'=>'127.0.0.1:53']);
+        $machine = \App\Models\ServerMachine::create(['name'=>'m','token'=>'destination','is_active'=>true]);
+        $node = Server::create(['name'=>'origin','type'=>'vless','host'=>'localhost','port'=>443,'server_port'=>443,'rate'=>1,'enabled'=>true,'protocol_settings'=>['network'=>'tcp']]);
+        \App\Support\PanelDnsRoute::observe($node, true);
+        $node->update(['route_ids'=>[$rule->id]]);
+        $this->postJson("$manage/copy", ['id'=>$node->id])->assertOk();
+        $clone = Server::where('id','!=',$node->id)->firstOrFail();
+        $this->assertFalse($clone->enabled);
+        $this->assertEquals([$rule->id],$clone->route_ids);
+        $node->update(['machine_id'=>$machine->id]);
+        $this->assertFalse(\App\Support\PanelDnsRoute::confirmed($node));
+        $node->update(['enabled'=>false]);
+        $this->travel(61)->minutes();
+        $node->update(['enabled'=>true]);
+        $this->assertTrue($node->fresh()->enabled);
+        $this->postJson("$route/save", ['id'=>$rule->id,'remarks'=>'edit','action'=>'resolve','match'=>['*.example.test'],'action_value'=>'::1'])->assertOk();
+        $url = "/api/v2/server/config?node_id={$node->id}&machine_id={$machine->id}&token=destination";
+        $this->getJson($url)->assertConflict()->assertHeader('X-Xboard-Config-Error','dns_resolve_unsupported');
+        $this->getJson($url,['X-Xboard-DNS-Resolve'=>'1'])->assertOk();
+        $this->assertTrue(\App\Support\PanelDnsRoute::confirmed($node));
+        foreach (['splithttp',' XHTTP ','xhttp'] as $network) {
+            $node->protocol_settings = ['network'=>$network];
+            $this->assertFalse(\App\Support\PanelDnsRoute::supportsTransport($node));
+        }
+    }
+
     public function test_dns_validation_binding_negotiation_and_order(): void
     {
         $base = str_replace('/manage','/route',$this->adminPath());
@@ -35,7 +65,7 @@ class PanelDnsRouteTest extends TestCase
         foreach (['', 'bad', '127.0.0.1:65536', '[::1]:0'] as $value) {
             $this->postJson("$base/save",array_replace($data,['action_value'=>$value]))->assertUnprocessable();
         }
-        foreach (['geoip:cn','10.0.0.0/8','127.0.0.1','::1'] as $match) {
+        foreach (['*.geosite:cn','geoip:cn','10.0.0.0/8','127.0.0.1','::1'] as $match) {
             $this->postJson("$base/save",array_replace($data,['match'=>[$match]]))->assertUnprocessable();
         }
         $this->postJson("$base/save",$data)->assertOk()->assertJson(['data'=>true]);
