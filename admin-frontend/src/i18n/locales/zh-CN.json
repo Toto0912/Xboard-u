@@ -510,8 +510,8 @@
     "actions": {
       "block": "禁止 (Block)",
       "direct": "直连 (Direct)",
-      "dns": "旧 DNS 规则（请确认后迁移到转发或指定 DNS）",
-      "resolve": "指定 DNS 解析（sing-box）",
+      "dns": "旧 DNS",
+      "resolve": "指定 DNS 解析（仅 Singbox 内核有效）",
       "proxy": "代理出站 (Proxy)"
     }
   },

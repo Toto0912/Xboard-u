@@ -39,7 +39,7 @@ final class PanelDnsRoute
     {
         foreach ($rules as $rule) {
             if ($rule->action === 'dns') {
-                throw new ApiException("节点 {$node->name} 使用旧 DNS 规则 #{$rule->id}。请确认原用途并改为转发或指定 DNS。", 422);
+                throw new ApiException("节点 {$node->name} 使用旧 DNS 规则 #{$rule->id}。请确认原用途并改为「代理出站 (Proxy)」或「指定 DNS 解析（仅 Singbox 内核有效）」。", 422);
             }
             if ($rule->action === 'resolve' && !self::confirmed($node)) {
                 throw new ApiException("节点 {$node->name} (#{$node->id}) 尚未确认支持规则 #{$rule->id} 的指定 DNS 解析。请使用已上报能力的 sing-box 节点。", 422);

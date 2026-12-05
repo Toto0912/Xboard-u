@@ -510,8 +510,8 @@
     "actions": {
       "block": "Block",
       "direct": "Direct",
-      "dns": "Legacy DNS (review and migrate to forwarding or DNS resolution)",
-      "resolve": "Resolve using DNS (sing-box)",
+      "dns": "Legacy DNS",
+      "resolve": "Resolve using DNS (Singbox kernel only)",
       "proxy": "Proxy"
     }
   },

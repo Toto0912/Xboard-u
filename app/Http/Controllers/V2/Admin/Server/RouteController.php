@@ -22,7 +22,7 @@ class RouteController extends Controller
 
     public function save(Request $request)
     {
-        if ($request->input('action') === 'dns') throw new ApiException('旧 DNS 规则仅供查看或解除绑定。若原用途是按出站标签转发，请选择转发；指定解析器请选择新版 DNS 解析。', 422);
+        if ($request->input('action') === 'dns') throw new ApiException('旧 DNS 规则仅供查看或解除绑定。若原用途是按出站标签转发，请选择「代理出站 (Proxy)」；指定解析器请选择「指定 DNS 解析（仅 Singbox 内核有效）」。', 422);
         $params = $request->validate([
             'remarks' => 'required',
             'match' => 'required|array',

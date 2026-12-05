@@ -65,6 +65,11 @@ export default function ServerRoutePage() {
     queryFn: fetchServerRoutes,
   });
 
+  const hasLegacyDns = useMemo(
+    () => (routesQuery.data ?? []).some((route) => route.action === 'dns'),
+    [routesQuery.data],
+  );
+
   const filteredRoutes = useMemo(() => {
     const list = [...(routesQuery.data ?? [])];
     const q = search.trim().toLowerCase();
@@ -187,7 +192,9 @@ export default function ServerRoutePage() {
             <SelectItem value="block">{t('serverRoute.actions.block')}</SelectItem>
             <SelectItem value="direct">{t('serverRoute.actions.direct')}</SelectItem>
             <SelectItem value="resolve">{t('serverRoute.actions.resolve')}</SelectItem>
-                    <SelectItem value="dns">{t('serverRoute.actions.dns')}</SelectItem>
+            {hasLegacyDns && (
+              <SelectItem value="dns">{t('serverRoute.actions.dns')}</SelectItem>
+            )}
             <SelectItem value="proxy">{t('serverRoute.actions.proxy')}</SelectItem>
           </SelectContent>
         </Select>
@@ -335,15 +342,19 @@ export default function ServerRoutePage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>{t('serverRoute.action')}</Label>
-                <Select value={action} onValueChange={(v) => setAction(v as ServerRouteAction)}>
+                <Select
+                  value={action === 'dns' ? '' : action}
+                  onValueChange={(v) => setAction(v as ServerRouteAction)}
+                >
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue
+                      placeholder={action === 'dns' ? t('serverRoute.actions.dns') : undefined}
+                    />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="block">{t('serverRoute.actions.block')}</SelectItem>
                     <SelectItem value="direct">{t('serverRoute.actions.direct')}</SelectItem>
                     <SelectItem value="resolve">{t('serverRoute.actions.resolve')}</SelectItem>
-                    <SelectItem value="dns" disabled>{t('serverRoute.actions.dns')}</SelectItem>
                     <SelectItem value="proxy">{t('serverRoute.actions.proxy')}</SelectItem>
                   </SelectContent>
                 </Select>
