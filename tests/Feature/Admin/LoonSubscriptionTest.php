@@ -81,6 +81,14 @@ class LoonSubscriptionTest extends TestCase
         }
     }
 
+    private function decodeNodeList(string $encoded): string
+    {
+        $decoded = base64_decode($encoded, true);
+        $this->assertIsString($decoded);
+        $this->assertSame(base64_encode($decoded), $encoded);
+        return $decoded;
+    }
+
     public function test_real_routes_filter_versions_and_emit_only_valid_group_members(): void
     {
         $this->node('legacy-HY','hysteria',['version'=>1]);
@@ -100,7 +108,7 @@ class LoonSubscriptionTest extends TestCase
             ['Loon/1014 CFNetwork/3896 Darwin/27',true,true],['CFNetwork/3896',true,false]
         ] as [$ua,$hy,$reality]) {
             $r=$this->get('/s/'.$this->user->token.'?loon_nodes=1',['User-Agent'=>$ua])->assertOk();
-            $body=$r->getContent();
+            $body = $this->decodeNodeList($r->getContent());
             $this->assertSame($hy,str_contains($body,'hy-two=Hysteria2'),$ua);
             $this->assertSame($reality,str_contains($body,'reality-T=trojan'),$ua);
             foreach (['legacy-HY','not-xhttp'] as $name) $this->assertStringNotContainsString($name,$body);
@@ -141,13 +149,17 @@ class LoonSubscriptionTest extends TestCase
 
         $this->node('Hong Kong A','shadowsocks',['cipher'=>'aes-128-gcm']);
         $this->node('Tokyo B','shadowsocks',['cipher'=>'aes-128-gcm']);
-        $body = $this->get($source)->assertOk()->getContent();
+        $body = $this->decodeNodeList($this->get($source)->assertOk()->getContent());
         $this->assertStringContainsString('Hong Kong A=Shadowsocks', $body);
         $this->assertStringNotContainsString('Tokyo B', $body);
         $this->assertStringNotContainsString('[Remote Proxy]', $body);
         $this->assertStringNotContainsString('[General]', $body);
         $this->assertSame($profile, $this->get($url)->assertOk()->getContent());
-        Server::where('name', 'Hong Kong A')->firstOrFail()->delete();
+        $node = Server::where('name', 'Hong Kong A')->firstOrFail();
+        $node->update(['name' => 'Hong Kong B']);
+        $refreshed = $this->decodeNodeList($this->get($source)->assertOk()->getContent());
+        $this->assertSame(str_replace('Hong Kong A=', 'Hong Kong B=', $body), $refreshed);
+        $node->delete();
         $this->assertSame('', $this->get($source)->assertOk()->getContent());
         $this->assertSame($profile, $this->get($url)->assertOk()->getContent());
 
@@ -180,8 +192,8 @@ class LoonSubscriptionTest extends TestCase
             $this->assertStringContainsString('DOMAIN,subscriptions.example.test,DIRECT', $profile);
             $this->assertStringNotContainsString('backend.test', $profile);
             // The reverse proxy removes its public /edge prefix and substitutes its upstream Host.
-            $nodes = $this->get($origin.substr(parse_url($match[1], PHP_URL_PATH), strlen('/edge')).'?'.parse_url($match[1], PHP_URL_QUERY))
-                ->assertOk()->getContent();
+            $response = $this->get($origin.substr(parse_url($match[1], PHP_URL_PATH), strlen('/edge')).'?'.parse_url($match[1], PHP_URL_QUERY));
+            $nodes = $this->decodeNodeList($response->assertOk()->getContent());
             $this->assertStringContainsString('Hong Kong A=Shadowsocks', $nodes);
             $this->assertStringNotContainsString('Tokyo B', $nodes);
         }

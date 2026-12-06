@@ -53,7 +53,7 @@ class Loon extends AbstractProtocol
         $template = LoonTemplate::state()['template'];
         if (request()->query('loon_nodes') === '1') {
             $nodes = $this->nodeLines($template['names']);
-            $body = $nodes ? implode("\n", $nodes)."\n" : '';
+            $body = $nodes ? base64_encode(implode("\n", $nodes)."\n") : '';
         } else {
             $nodes = $template['proxyLine'] === null ? [] : $this->nodeLines($template['names']);
             $nodesUrl = $template['remoteLine'] === null ? null : $this->nodeSubscriptionUrl();
