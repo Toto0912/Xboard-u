@@ -8,7 +8,7 @@ use InvalidArgumentException;
 
 final class LoonTemplate
 {
-    public const CACHE_KEY = 'subscribe_template:loon:v2.4.8:1';
+    public const CACHE_KEY = 'subscribe_template:loon:v2.4.8:2';
     private const BUILTINS = ['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-IMG', 'REJECT-DICT', 'REJECT-ARRAY'];
 
     public static function state(): array
@@ -35,9 +35,9 @@ final class LoonTemplate
     {
         $lines = preg_split('/\r\n|\n|\r/', $text);
         $names = array_fill_keys(self::BUILTINS, true);
-        $sections = $groups = $refs = [];
+        $sections = $groups = $refs = $localFilters = $groupMembers = $filterGroups = [];
         $proxyLine = $finalLine = null;
-        $dynamic = false;
+        $dynamic = $hasStaticSource = false;
         $section = '';
         $error = static function (int $i, string $why): never {
             throw new InvalidArgumentException('Loon · line '.($i + 1).' · '.$why);
@@ -65,8 +65,13 @@ final class LoonTemplate
                 [$name, $value] = array_map('trim', explode('=', $line, 2));
                 if ($name === '' || $value === '' || isset($names[strtoupper($name)])) $error($i, 'Empty or duplicate name: '.$name);
                 $names[strtoupper($name)] = true;
+                if (in_array($section, ['proxy', 'remote proxy'], true)) $hasStaticSource = true;
                 if ($section === 'remote proxy' && self::isPanelSubscription($value)) {
                     $error($i, 'Do not embed the panel subscription in [Remote Proxy]');
+                }
+                // Without a named subscription, a NameRegex filter selects local nodes.
+                if ($section === 'remote filter' && preg_match('/^NameRegex\s*,\s*FilterKey\s*=\s*\S/i', $value)) {
+                    $localFilters[strtoupper($name)] = true;
                 }
                 if ($section !== 'proxy group') continue;
                 $parts = array_map('trim', str_getcsv($value, ',', '"', ''));
@@ -76,8 +81,10 @@ final class LoonTemplate
                     $dynamic = true;
                     $groups[$i] = [$name, $type, $parts];
                 }
+                $filterGroups[$i] = [$name, $type, $parts];
                 foreach ($parts as $part) {
                     if ($part === '$proxy_group' || str_contains($part, '=')) continue;
+                    $groupMembers[strtoupper($part)] = true;
                     $refs[] = [$i, $part];
                 }
             } elseif ($section === 'rule') {
@@ -95,12 +102,23 @@ final class LoonTemplate
             if (!isset($sections[$required])) throw new InvalidArgumentException("Loon · missing [$required]");
         }
         if ($proxyLine === null) $error($sections['proxy'], 'Missing active $proxies in [Proxy]');
-        if (!$dynamic) $error($sections['proxy group'], 'Missing active $proxy_group in [Proxy Group]');
+        if (!$dynamic && !array_intersect_key($groupMembers, $localFilters)) {
+            $error($sections['proxy group'], 'Expected $proxy_group or a local node filter in [Proxy Group]');
+        }
         if ($finalLine === null) $error($sections['rule'], 'Missing FINAL in [Rule]');
         foreach ($refs as [$i, $name]) {
             if (!isset($names[strtoupper($name)])) $error($i, 'Undefined policy: '.$name);
         }
-        return compact('lines','names','groups','proxyLine');
+        $emptyGroups = [];
+        if (!$hasStaticSource) {
+            foreach ($filterGroups as $i => [$name, $type, $parts]) {
+                $members = array_filter($parts, static fn ($part) => !str_contains($part, '='));
+                if ($members && !array_diff(array_map('strtoupper', $members), array_keys($localFilters))) {
+                    $emptyGroups[$i] = $name.' = select,REJECT';
+                }
+            }
+        }
+        return compact('lines','names','groups','proxyLine','emptyGroups');
     }
 
     private static function isPanelSubscription(string $value): bool
@@ -130,6 +148,8 @@ final class LoonTemplate
         foreach ($lines as $i => $line) {
             if ($i === $template['proxyLine']) {
                 $lines[$i] = implode("\n", array_values($nodes));
+            } elseif (!$nodes && isset($template['emptyGroups'][$i])) {
+                $lines[$i] = $template['emptyGroups'][$i];
             } elseif (isset($template['groups'][$i])) {
                 [$name, $type, $parts] = $template['groups'][$i];
                 $members = [];

@@ -47,7 +47,6 @@ export function OneClickSubscribeDialog({
 
   const validUrl = /^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(subscribeUrl);
   const clients = [
-    { name: 'Loon', href: 'loon://import?sub=' + encodedUrl },
     {
       name: 'Clash / Mihomo',
       href: `clash://install-config?url=${encodedUrl}&name=${encodedTitle}`,
@@ -76,6 +75,7 @@ export function OneClickSubscribeDialog({
       name: 'Surfboard',
       href: `surfboard:///install-config?url=${encodedUrl}&name=${encodedTitle}`,
     },
+    { name: 'Loon', href: 'loon://import?sub=' + encodedUrl },
   ];
 
   const handleCopy = async () => {

@@ -13,25 +13,25 @@ import type { TemplateToolKind } from '@/lib/templateTools';
 type TemplateKey = keyof ConfigMappings['subscribe_template'];
 
 const TEMPLATE_DEFS: Array<{
-  key: TemplateKey;
+  name: keyof ConfigMappings['subscribe_template_meta'];
   label: string;
   language: CodeLanguage;
   tools: TemplateToolKind;
 }> = [
-  { key: 'subscribe_template_loon', label: 'Loon', language: 'loon', tools: 'loon' },
-  { key: 'subscribe_template_singbox', label: 'sing-box', language: 'json', tools: 'json' },
-  { key: 'subscribe_template_clash', label: 'Clash', language: 'yaml', tools: 'yaml' },
-  { key: 'subscribe_template_clashmeta', label: 'Clash Meta', language: 'yaml', tools: 'yaml' },
-  { key: 'subscribe_template_stash', label: 'Stash', language: 'yaml', tools: 'yaml' },
-  { key: 'subscribe_template_surge', label: 'Surge', language: 'conf', tools: 'conf' },
-  { key: 'subscribe_template_surfboard', label: 'Surfboard', language: 'conf', tools: 'conf' },
+  { name: 'singbox', label: 'sing-box', language: 'json', tools: 'json' },
+  { name: 'clash', label: 'Clash', language: 'yaml', tools: 'yaml' },
+  { name: 'clashmeta', label: 'Clash Meta', language: 'yaml', tools: 'yaml' },
+  { name: 'stash', label: 'Stash', language: 'yaml', tools: 'yaml' },
+  { name: 'surge', label: 'Surge', language: 'conf', tools: 'conf' },
+  { name: 'surfboard', label: 'Surfboard', language: 'conf', tools: 'conf' },
+  { name: 'loon', label: 'Loon', language: 'loon', tools: 'loon' },
 ];
 
 export function SubscribeTemplateSection({
   initial,
   meta,
 }: {
-  meta: ConfigMappings['subscribe_template_meta']['loon'];
+  meta: ConfigMappings['subscribe_template_meta'];
   initial: ConfigMappings['subscribe_template'];
 }) {
   const { t } = useTranslation();
@@ -80,33 +80,35 @@ export function SubscribeTemplateSection({
         >
           <TabsList className="flex h-auto flex-wrap justify-start">
             {TEMPLATE_DEFS.map((tpl) => (
-              <TabsTrigger key={tpl.key} value={tpl.key}>
+              <TabsTrigger key={tpl.name} value={`subscribe_template_${tpl.name}`}>
                 {tpl.label}
               </TabsTrigger>
             ))}
           </TabsList>
 
-          {TEMPLATE_DEFS.map((tpl) => (
-            <TabsContent key={tpl.key} value={tpl.key}>
-              {tpl.key === 'subscribe_template_loon' && (
+          {TEMPLATE_DEFS.map((tpl) => {
+            const key = `subscribe_template_${tpl.name}` as const;
+            const state = meta[tpl.name];
+            return (
+              <TabsContent key={key} value={key}>
                 <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-                  <span>{t('config.loon.' + meta.source)}</span>
-                  {meta.error && <span role="alert">{meta.error}</span>}
+                  <span>{t('config.templateState.' + state.source)}</span>
+                  {state.error && <span role="alert">{state.error}</span>}
                   <Button type="button" size="sm" variant="outline" disabled={saveMutation.isPending}
-                    onClick={() => change(tpl.key, null)}>{t('config.loon.reset')}</Button>
-                  {edits[tpl.key]?.value === null && <span>{t('config.loon.pending')}</span>}
+                    onClick={() => change(key, null)}>{t('config.templateState.reset')}</Button>
+                  {edits[key] && !edits[key]?.value?.trim() && <span>{t('config.templateState.pending')}</span>}
                 </div>
-              )}
-              <CodeEditor
-                value={edits[tpl.key] ? (edits[tpl.key]?.value ?? '') : initial[tpl.key] ?? ''}
-                language={tpl.language}
-                height="460px"
-                readOnly={saveMutation.isPending}
-                templateTools={tpl.tools}
-                onChange={(value) => change(tpl.key, value)}
-              />
-            </TabsContent>
-          ))}
+                <CodeEditor
+                  value={edits[key] ? (edits[key]?.value ?? '') : initial[key] ?? ''}
+                  language={tpl.language}
+                  height="460px"
+                  readOnly={saveMutation.isPending}
+                  templateTools={tpl.tools}
+                  onChange={(value) => change(key, value)}
+                />
+              </TabsContent>
+            );
+          })}
         </Tabs>
       </CardContent>
     </Card>

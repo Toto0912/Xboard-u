@@ -105,6 +105,13 @@ class ConfigController extends Controller
     private function getConfigMappings(): array
     {
         $loon = LoonTemplate::state();
+        $templates = ['subscribe_template_loon' => $loon['text']];
+        $templateMeta = ['loon' => array_intersect_key($loon, array_flip(['source', 'error']))];
+        foreach (SubscribeTemplate::DEFAULT_FILES as $name => $_file) {
+            $state = SubscribeTemplate::state($name);
+            $templates['subscribe_template_' . $name] = $state['text'];
+            $templateMeta[$name] = ['source' => $state['source']];
+        }
         return [
             'invite' => [
                 'invite_force' => (bool) admin_setting('invite_force', 0),
@@ -212,19 +219,8 @@ class ConfigController extends Controller
                 // 保持向后兼容
                 'recaptcha_enable' => (bool) admin_setting('captcha_enable', 0)
             ],
-            'subscribe_template_meta' => ['loon' => array_intersect_key($loon, array_flip(['source', 'error']))],
-            'subscribe_template' => [
-                'subscribe_template_loon' => $loon['text'],
-                'subscribe_template_singbox' => $this->formatTemplateContent(
-                    subscribe_template('singbox') ?? '',
-                    'json'
-                ),
-                'subscribe_template_clash' => subscribe_template('clash') ?? '',
-                'subscribe_template_clashmeta' => subscribe_template('clashmeta') ?? '',
-                'subscribe_template_stash' => subscribe_template('stash') ?? '',
-                'subscribe_template_surge' => subscribe_template('surge') ?? '',
-                'subscribe_template_surfboard' => subscribe_template('surfboard') ?? ''
-            ]
+            'subscribe_template_meta' => $templateMeta,
+            'subscribe_template' => $templates,
         ];
     }
 
@@ -280,38 +276,6 @@ class ConfigController extends Controller
         }
 
         return $this->success(true);
-    }
-
-    /**
-     * 格式化模板内容
-     * 
-     * @param mixed $content 模板内容
-     * @param string $format 输出格式 (json|string)
-     * @return string 格式化后的内容
-     */
-    private function formatTemplateContent(mixed $content, string $format = 'string'): string
-    {
-        return match ($format) {
-            'json' => match (true) {
-                    is_array($content) => json_encode(
-                        value: $content,
-                        flags: JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
-                    ),
-
-                    is_string($content) && str($content)->isJson() => rescue(
-                        callback: fn() => json_encode(
-                            value: json_decode($content, associative: true, flags: JSON_THROW_ON_ERROR),
-                            flags: JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
-                        ),
-                        rescue: $content,
-                        report: false
-                    ),
-
-                    default => str($content)->toString()
-                },
-
-            default => str($content)->toString()
-        };
     }
 
     private function getTelegramWebhookBaseUrl(): ?string

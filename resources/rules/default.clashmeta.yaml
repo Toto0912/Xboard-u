@@ -47,9 +47,19 @@ tun:
 dns:
   enable: true
   ipv6: true
-  enhanced-mode: redir-host
+  enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.0/15
-  fake-ip-range6: 2001:2::/48
+  fake-ip-range6: 2001:2:0:1::/64
+  fake-ip-filter-mode: blacklist
+  fake-ip-filter:
+    - '+.lan'
+    - '+.local'
+    - '+.msftconnecttest.com'
+    - '+.msftncsi.com'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.pool.ntp.org'
+    - 'rule-set:direct'
   use-hosts: false
   use-system-hosts: false
 
@@ -60,19 +70,17 @@ dns:
   proxy-server-nameserver:
     - '119.29.29.29'
 
-  # 默认 DNS
+  # 在 fake-ip 模式下，这里仅用于 fake-ip-filter 放行的域名及 TXT/SRV 等非 A/AAAA 查询
+  # 全部改为境内 DNS，避免切 DIRECT 时因查询 8.8.8.8/1.1.1.1 卡死
   nameserver:
-    - 'tls://8.8.4.4#节点选择'
-    - 'tls://1.0.0.1#节点选择'
+    - '119.29.29.29'
+    - '223.5.5.5'
 
-  # DNS 策略分流
-  nameserver-policy:
-    'rule-set:applications,direct':
-      - '119.29.29.29'
-      - '223.5.5.5'
-    'rule-set:proxy': 
-      - 'tls://8.8.8.8#节点选择'
-      - 'tls://1.1.1.1#节点选择'
+  # 所有最终走 DIRECT 出站的流量（含「节点选择」切到 DIRECT 后的域名）均走这里
+  direct-nameserver:
+    - '119.29.29.29'
+    - '223.5.5.5'
+  direct-nameserver-follow-policy: false
 
 # ================= 3. 策略组配置 =================
 proxies:

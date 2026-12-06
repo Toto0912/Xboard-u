@@ -39,7 +39,7 @@ class DefaultSubscriptionTemplateTest extends TestCase
     {
         foreach ($this->defaults() as $name => $file) {
             $expected = file_get_contents(base_path('resources/rules/' . $file));
-            $this->assertSame($expected, DB::table('v2_subscribe_templates')->where('name', $name)->value('content'));
+            $this->assertSame(['source' => 'default', 'text' => $expected], SubscribeTemplate::state($name));
             if ($name === 'singbox') {
                 $config = json_decode($expected, true, flags: JSON_THROW_ON_ERROR);
                 $this->assertSame('default-http', $config['route']['default_http_client']);

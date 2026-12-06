@@ -27,33 +27,27 @@ return new class extends Migration
 
     private function seedDefaults(): void
     {
-        // Fallback order matches original protocol class behavior
+        // Import any legacy custom file. A null row follows the bundled default.
         $protocols = [
             'singbox' => [
                 'resources/rules/custom.sing-box.json',
-                'resources/rules/default.sing-box.json',
             ],
             'clash' => [
                 'resources/rules/custom.clash.yaml',
-                'resources/rules/default.clash.yaml',
             ],
             'clashmeta' => [
                 'resources/rules/custom.clashmeta.yaml',
                 'resources/rules/custom.clash.yaml',
-                'resources/rules/default.clash.yaml',
             ],
             'stash' => [
                 'resources/rules/custom.stash.yaml',
                 'resources/rules/custom.clash.yaml',
-                'resources/rules/default.clash.yaml',
             ],
             'surge' => [
                 'resources/rules/custom.surge.conf',
-                'resources/rules/default.surge.conf',
             ],
             'surfboard' => [
                 'resources/rules/custom.surfboard.conf',
-                'resources/rules/default.surfboard.conf',
             ],
         ];
 
@@ -65,7 +59,7 @@ return new class extends Migration
             if ($existing !== null && $existing !== '') {
                 $content = $existing;
             } else {
-                $content = '';
+                $content = null;
                 foreach ($fileFallbacks as $file) {
                     $path = base_path($file);
                     if (File::exists($path)) {

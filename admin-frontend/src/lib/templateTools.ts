@@ -185,15 +185,22 @@ export function getTemplateDiagnostics(
   if (kind === 'loon') {
     let section = '';
     let proxies = false, members = false;
+    const filters = new Set<string>();
+    const references = new Set<string>();
     for (const raw of content.split(/\r?\n/)) {
       const line = raw.trim();
       if (!line || line.startsWith('#')) continue;
       if (/^\[.*\]$/.test(line)) section = line.slice(1,-1).toLowerCase().trim();
       if (section === 'proxy' && line === '$proxies') proxies = true;
+      const filter = section === 'remote filter' && line.match(/^([^=]+)=\s*NameRegex\s*,\s*FilterKey\s*=\s*\S/i);
+      if (filter) filters.add(filter[1].trim().toLowerCase());
+      if (section === 'proxy group' && line.includes('=')) {
+        for (const member of line.slice(line.indexOf('=') + 1).split(',').slice(1)) references.add(member.trim().toLowerCase());
+      }
       if (section === 'proxy group' && /,\s*\$proxy_group\s*(?:,|$)/.test(line)) members = true;
     }
-    if (!proxies || !members) diagnostics.push({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2,
-      message: 'Expected [Proxy] $proxies and [Proxy Group] $proxy_group' });
+    if (!proxies || (!members && ![...references].some(name => filters.has(name)))) diagnostics.push({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2,
+      message: 'Expected [Proxy] $proxies and a group using $proxy_group or a local node filter' });
     return diagnostics;
   }
   const missingPlaceholders = ['$proxies', '$proxy_group'].filter(

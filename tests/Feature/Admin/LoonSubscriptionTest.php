@@ -52,7 +52,7 @@ class LoonSubscriptionTest extends TestCase
         $this->assertNotEmpty(LoonTemplate::compile($external));
         foreach ([
             str_replace('$proxies','# $proxies',$default),
-            str_replace('$proxy_group','absent-member',$default),
+            str_replace('select,ALL_Filter','select,absent-member',$default),
             str_replace('FINAL,Available','FINAL,missing',$default),
             $default."\n[Host]\na=1.2.3.4",
             $default."\n[DNS]\ndns-server=system",
@@ -113,7 +113,8 @@ class LoonSubscriptionTest extends TestCase
         }
         $this->user->update(['expired_at'=>time()+3600]);
         $r=$this->get('/api/v1/client/subscribe?token='.$this->user->token.'&types=naive',['User-Agent'=>'Loon/1014'])->assertOk();
-        $this->assertStringContainsString('Available = select,REJECT',$r->getContent());
+        $this->assertStringContainsString('Available = select,REJECT', $r->getContent());
+        $this->assertStringNotContainsString('node.example,443', $r->getContent());
         $this->assertStringContainsString('expire='.$this->user->expired_at,$r->headers->get('Subscription-Userinfo'));
         $this->user->update(['expired_at'=>time()-1]);
         $this->get('/s/'.$this->user->token,['User-Agent'=>'Loon/1014'])->assertForbidden();

@@ -252,8 +252,8 @@
   },
   "config": {
     "subtitle": "Manage site settings, security, subscriptions, templates, mail and bots",
-    "loon": {"default": "Using bundled default", "custom": "Using custom template", "fallback_default": "Using default until the error is fixed", "reset": "Restore default", "pending": "Save to restore the default"},
-    "subscribeTemplateDesc": "Configure sing-box JSON, Clash/Stash YAML and Surge/Surfboard subscription templates",
+    "templateState": {"default": "Using bundled default", "custom": "Using custom template", "fallback_default": "Using default until the error is fixed", "reset": "Restore default", "pending": "Save to restore the default"},
+    "subscribeTemplateDesc": "Clear a template and save to restore the bundled template for that client.",
     "mailTemplatesTitle": "Mail Templates",
     "mailTemplatesDesc": "Customize verification, notification, expiry, traffic and login email templates",
     "mailCustomized": "Customized",
