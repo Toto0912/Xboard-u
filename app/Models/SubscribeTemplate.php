@@ -33,7 +33,7 @@ class SubscribeTemplate extends Model
             ['name' => $name],
             ['content' => $content]
         );
-        Cache::store('redis')->forget(self::$cachePrefix . $name);
+        self::flushCache($name);
     }
 
     public static function getAllContents(): array
@@ -43,6 +43,7 @@ class SubscribeTemplate extends Model
 
     public static function flushCache(string $name): void
     {
+        if ($name === 'loon') Cache::store('redis')->forget(\App\Support\LoonTemplate::CACHE_KEY);
         Cache::store('redis')->forget(self::$cachePrefix . $name);
     }
 }

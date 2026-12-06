@@ -47,11 +47,12 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     textarea.value = text;
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
+    const container = document.activeElement?.closest('[role="dialog"]') ?? document.body;
+    container.appendChild(textarea);
     textarea.focus();
     textarea.select();
     const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
+    textarea.remove();
     return ok;
   } catch {
     return false;

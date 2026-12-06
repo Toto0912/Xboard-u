@@ -13,6 +13,7 @@ class TrimStrings extends Middleware
     protected $except = [
         'password',
         'password_confirmation',
+        'subscribe_template_loon',
         'encrypted_data',
         'signature'
     ];

@@ -125,6 +125,7 @@
     "copySubUrl": "Copy Subscription URL",
     "scanQrCode": "Scan QR Code",
     "qrModalDesc": "Scan the QR code below with a compatible client",
+    "loonProfile": "Loon imports a complete profile with nodes, policy groups and rules.",
     "importTo": "Import to {{client}}",
     "viewDocsBtn": "Need help? View tutorials"
   },

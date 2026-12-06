@@ -125,6 +125,7 @@
     "copySubUrl": "구독 URL 복사",
     "scanQrCode": "QR 코드 스캔",
     "qrModalDesc": "지원되는 클라이언트로 아래 QR 코드를 스캔하세요",
+    "loonProfile": "Loon은 노드, 정책 그룹 및 규칙을 포함한 전체 구성을 가져옵니다.",
     "importTo": "{{client}}로 가져오기",
     "viewDocsBtn": "사용법을 모르시나요? 가이드 보기"
   },

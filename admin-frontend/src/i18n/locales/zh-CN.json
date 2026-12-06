@@ -252,6 +252,7 @@
   },
   "config": {
     "subtitle": "管理站点基础参数、安全防护、订阅规则、模板、邮件及通知渠道",
+    "loon": {"default": "使用默认模板", "custom": "使用自定义模板", "fallback_default": "已临时使用默认模板", "reset": "恢复默认", "pending": "保存后将恢复默认模板"},
     "subscribeTemplateDesc": "支持 sing-box JSON、Clash/Stash YAML 与 Surge/Surfboard 规则模板配置",
     "mailTemplatesTitle": "邮件模板管理",
     "mailTemplatesDesc": "自定义验证码、站点通知、到期提醒、流量提醒及邮件登录模板",

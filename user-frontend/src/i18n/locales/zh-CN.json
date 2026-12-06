@@ -125,6 +125,7 @@
     "copySubUrl": "复制订阅地址",
     "scanQrCode": "扫描二维码订阅",
     "qrModalDesc": "使用支持扫码的客户端扫描下方二维码导入订阅",
+    "loonProfile": "Loon 将导入完整配置，包含节点、策略组和规则。",
     "importTo": "导入到 {{client}}",
     "viewDocsBtn": "不会使用？查看使用教程"
   },

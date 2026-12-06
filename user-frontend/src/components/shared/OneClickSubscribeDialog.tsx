@@ -45,7 +45,9 @@ export function OneClickSubscribeDialog({
   const encodedUrl = encodeURIComponent(subscribeUrl);
   const encodedTitle = encodeURIComponent(title);
 
+  const validUrl = /^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(subscribeUrl);
   const clients = [
+    { name: 'Loon', href: 'loon://import?sub=' + encodedUrl },
     {
       name: 'Clash / Mihomo',
       href: `clash://install-config?url=${encodedUrl}&name=${encodedTitle}`,
@@ -99,11 +101,11 @@ export function OneClickSubscribeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {showQr ? (
+        {showQr && validUrl ? (
           <div className="flex flex-col items-center gap-4 py-2">
             <QrCodeBox value={subscribeUrl} size={208} />
             <div className="flex w-full gap-2">
-              <Button type="button" variant="outline" className="flex-1" onClick={handleCopy}>
+              <Button type="button" variant="outline" className="flex-1" disabled={!validUrl} onClick={handleCopy}>
                 <Copy className="h-4 w-4" />
                 {t('dashboard.copySubUrl')}
               </Button>
@@ -120,11 +122,11 @@ export function OneClickSubscribeDialog({
         ) : (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
-              <Button type="button" variant="outline" onClick={() => setShowQr(true)}>
+              <Button type="button" variant="outline" disabled={!validUrl} onClick={() => setShowQr(true)}>
                 <QrCode className="h-4 w-4" />
                 {t('dashboard.scanQrCode')}
               </Button>
-              <Button type="button" onClick={handleCopy}>
+              <Button type="button" disabled={!validUrl} onClick={handleCopy}>
                 <Copy className="h-4 w-4" />
                 {t('dashboard.copySubUrl')}
               </Button>
@@ -135,16 +137,21 @@ export function OneClickSubscribeDialog({
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
-              {clients.map((c) => (
+              {clients.map((c) => validUrl ? (
                 <Button key={c.name} type="button" variant="outline" size="sm" asChild>
                   <a href={c.href}>
                     <ExternalLink className="h-3.5 w-3.5 opacity-60" />
                     {t('dashboard.importTo', { client: c.name })}
                   </a>
                 </Button>
+              ) : (
+                <Button key={c.name} type="button" variant="outline" size="sm" disabled>
+                  {t('dashboard.importTo', { client: c.name })}
+                </Button>
               ))}
             </div>
 
+            <p className="text-xs text-muted-foreground">{t('dashboard.loonProfile')}</p>
             <Button
               type="button"
               variant="ghost"

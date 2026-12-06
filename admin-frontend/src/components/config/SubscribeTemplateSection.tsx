@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Save } from 'lucide-react';
@@ -18,6 +18,7 @@ const TEMPLATE_DEFS: Array<{
   language: CodeLanguage;
   tools: TemplateToolKind;
 }> = [
+  { key: 'subscribe_template_loon', label: 'Loon', language: 'loon', tools: 'loon' },
   { key: 'subscribe_template_singbox', label: 'sing-box', language: 'json', tools: 'json' },
   { key: 'subscribe_template_clash', label: 'Clash', language: 'yaml', tools: 'yaml' },
   { key: 'subscribe_template_clashmeta', label: 'Clash Meta', language: 'yaml', tools: 'yaml' },
@@ -28,24 +29,32 @@ const TEMPLATE_DEFS: Array<{
 
 export function SubscribeTemplateSection({
   initial,
+  meta,
 }: {
+  meta: ConfigMappings['subscribe_template_meta']['loon'];
   initial: ConfigMappings['subscribe_template'];
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<TemplateKey>('subscribe_template_singbox');
-  const [drafts, setDrafts] = useState<ConfigMappings['subscribe_template']>(initial);
-
-  useEffect(() => {
-    setDrafts(initial);
-  }, [initial]);
-
+  const [edits, setEdits] = useState<Partial<Record<TemplateKey, { base: string; value: string | null }>>>({});
+  const change = (key: TemplateKey, value: string | null) => {
+    setEdits(prev => {
+      const next = { ...prev };
+      const base = prev[key]?.base ?? initial[key];
+      if (value === base) delete next[key];
+      else next[key] = { base, value };
+      return next;
+    });
+  };
   const saveMutation = useMutation({
-    mutationFn: () => saveConfig(drafts),
-    onSuccess: () => {
+    mutationFn: () => saveConfig(Object.fromEntries(Object.entries(edits).map(([key, edit]) => [key, edit.value]))),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['admin-config'] });
+      setEdits({});
       toast.success(t('common.saveSuccess'));
-      void queryClient.invalidateQueries({ queryKey: ['admin-config'] });
     },
+    onError: (error) => toast.error(error.message),
   });
 
   return (
@@ -55,7 +64,7 @@ export function SubscribeTemplateSection({
           <CardTitle className="text-base">{t('config.tabs.subscribe_template')}</CardTitle>
           <CardDescription>{t('config.subscribeTemplateDesc')}</CardDescription>
         </div>
-        <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending}>
+        <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !Object.keys(edits).length}>
           {saveMutation.isPending ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
@@ -79,17 +88,22 @@ export function SubscribeTemplateSection({
 
           {TEMPLATE_DEFS.map((tpl) => (
             <TabsContent key={tpl.key} value={tpl.key}>
+              {tpl.key === 'subscribe_template_loon' && (
+                <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+                  <span>{t('config.loon.' + meta.source)}</span>
+                  {meta.error && <span role="alert">{meta.error}</span>}
+                  <Button type="button" size="sm" variant="outline" disabled={saveMutation.isPending}
+                    onClick={() => change(tpl.key, null)}>{t('config.loon.reset')}</Button>
+                  {edits[tpl.key]?.value === null && <span>{t('config.loon.pending')}</span>}
+                </div>
+              )}
               <CodeEditor
-                value={drafts[tpl.key] ?? ''}
+                value={edits[tpl.key] ? (edits[tpl.key]?.value ?? '') : initial[tpl.key] ?? ''}
                 language={tpl.language}
                 height="460px"
+                readOnly={saveMutation.isPending}
                 templateTools={tpl.tools}
-                onChange={(next) =>
-                  setDrafts((prev) => ({
-                    ...prev,
-                    [tpl.key]: next,
-                  }))
-                }
+                onChange={(value) => change(tpl.key, value)}
               />
             </TabsContent>
           ))}

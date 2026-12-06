@@ -13,7 +13,7 @@ import { useUiStore } from '@/stores/ui';
 
 const MonacoEditorCore = lazy(() => import('@/components/shared/MonacoEditorCore'));
 
-export type CodeLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'text';
+export type CodeLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'loon' | 'text';
 
 interface CodeEditorProps {
   value: string;

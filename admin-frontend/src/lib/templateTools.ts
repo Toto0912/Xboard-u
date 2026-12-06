@@ -1,6 +1,6 @@
 import { parseDocument } from 'yaml';
 
-export type TemplateToolKind = 'json' | 'json-array' | 'yaml' | 'conf';
+export type TemplateToolKind = 'json' | 'json-array' | 'yaml' | 'conf' | 'loon';
 
 export type ValidationResult =
   | { ok: true }
@@ -68,6 +68,7 @@ export function getTemplateDiagnostics(
   kind: TemplateToolKind,
   content: string,
 ): TemplateDiagnostic[] {
+  if (kind === 'loon' && !content.trim()) return [];
   if (!content.trim()) {
     return [
       {
@@ -167,7 +168,8 @@ export function getTemplateDiagnostics(
   }
 
   const diagnostics: TemplateDiagnostic[] = [];
-  const missingSections = ['proxy', 'proxy group', 'rule'].filter(
+  const required = kind === 'loon' ? ['general','proxy','proxy group','rule'] : ['proxy','proxy group','rule'];
+  const missingSections = required.filter(
     (s) => !sections.has(s),
   );
   if (missingSections.length > 0) {
@@ -180,6 +182,20 @@ export function getTemplateDiagnostics(
     });
   }
 
+  if (kind === 'loon') {
+    let section = '';
+    let proxies = false, members = false;
+    for (const raw of content.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (/^\[.*\]$/.test(line)) section = line.slice(1,-1).toLowerCase().trim();
+      if (section === 'proxy' && line === '$proxies') proxies = true;
+      if (section === 'proxy group' && /,\s*\$proxy_group\s*(?:,|$)/.test(line)) members = true;
+    }
+    if (!proxies || !members) diagnostics.push({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2,
+      message: 'Expected [Proxy] $proxies and [Proxy Group] $proxy_group' });
+    return diagnostics;
+  }
   const missingPlaceholders = ['$proxies', '$proxy_group'].filter(
     (p) => !content.includes(p),
   );
@@ -208,6 +224,7 @@ export function validateTemplate(
 }
 
 export function formatTemplate(kind: TemplateToolKind, content: string): string {
+  if (kind === 'loon' && !content.trim()) return '';
   if (!content.trim()) {
     throw new Error('Template content is empty');
   }

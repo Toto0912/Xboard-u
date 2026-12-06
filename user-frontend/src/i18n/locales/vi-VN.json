@@ -125,6 +125,7 @@
     "copySubUrl": "Sao chép liên kết",
     "scanQrCode": "Quét mã QR",
     "qrModalDesc": "Quét mã QR bên dưới bằng ứng dụng tương thích",
+    "loonProfile": "Loon nhập cấu hình đầy đủ gồm nút, nhóm chính sách và quy tắc.",
     "importTo": "Nhập vào {{client}}",
     "viewDocsBtn": "Cần trợ giúp? Xem hướng dẫn"
   },

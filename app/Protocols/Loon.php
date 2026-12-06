@@ -4,6 +4,7 @@ namespace App\Protocols;
 
 use App\Support\AbstractProtocol;
 use App\Models\Server;
+use App\Support\LoonTemplate;
 
 class Loon extends AbstractProtocol
 {
@@ -18,45 +19,72 @@ class Loon extends AbstractProtocol
         Server::TYPE_ANYTLS,
     ];
 
-    protected $protocolRequirements = [
-        'loon.hysteria.protocol_settings.version' => [2 => '637'],
-        'loon.trojan.protocol_settings.tls' => [0 => '3.2.1', 1 => '3.2.1',2 => '999.9.9'],
-    ];
+    protected function filterServersByVersion()
+    {
+        $servers = parent::filterServersByVersion();
+        return array_filter($servers, function ($server) {
+            $settings = $server['protocol_settings'] ?? [];
+            if ($server['type'] === Server::TYPE_HYSTERIA) {
+                return (int) ($settings['version'] ?? 0) === 2 && $this->supports('3.1.3', 637, true);
+            }
+            if ($server['type'] === Server::TYPE_TROJAN) {
+                return (int) ($settings['tls'] ?? 1) === 2
+                    ? $this->supports('3.5.0', 970, false)
+                    : $this->supports('3.2.1', 0, true);
+            }
+            return true;
+        });
+    }
+
+    private function supports(string $release, int $build, bool $unknown): bool
+    {
+        $version = $this->clientVersion;
+        if (preg_match('~\bLoon[/ ]+v?\d+\.\d+(?:\.\d+)?\s*\((?:build\s*)?(\d{3,})\)~i', (string) $this->userAgent, $m)) {
+            $version = $m[1];
+        }
+        if (!$version) return $unknown;
+        return ctype_digit($version) ? (int) $version >= $build : version_compare($version, $release, '>=');
+    }
 
     public function handle()
     {
-        $servers = $this->servers;
-        $user = $this->user;
-
-        $uri = '';
-
-        foreach ($servers as $item) {
-            if (
-                $item['type'] === Server::TYPE_SHADOWSOCKS
-            ) {
-                $uri .= self::buildShadowsocks($item['password'], $item);
+        $template = LoonTemplate::state()['template'];
+        $used = $template['names'];
+        $nodes = [];
+        foreach ($this->servers as $item) {
+            $base = trim(preg_replace('/[\p{Cc},="\[\]#;]/u', ' ', $item['name']) ?? '');
+            if ($base === '') $base = 'Node';
+            $name = $base;
+            for ($suffix = 2; isset($used[strtoupper($name)]); $suffix++) {
+                $name = $base.' ('.$suffix.')';
             }
-            if ($item['type'] === Server::TYPE_VMESS) {
-                $uri .= self::buildVmess($item['password'], $item);
-            }
-            if ($item['type'] === Server::TYPE_TROJAN) {
-                $uri .= self::buildTrojan($item['password'], $item);
-            }
-            if ($item['type'] === Server::TYPE_HYSTERIA) {
-                $uri .= self::buildHysteria($item['password'], $item, $user);
-            }
-            if ($item['type'] === Server::TYPE_VLESS) {
-                $uri .= self::buildVless($item['password'], $item);
-            }
-            if ($item['type'] === Server::TYPE_ANYTLS) {
-                $uri .= self::buildAnyTLS($item['password'], $item);
-            }
+            $item['name'] = $name;
+            $password = $item['password'];
+            $line = match ($item['type']) {
+                Server::TYPE_SHADOWSOCKS => self::buildShadowsocks($password, $item),
+                Server::TYPE_VMESS => self::buildVmess($password, $item),
+                Server::TYPE_TROJAN => self::buildTrojan($password, $item),
+                Server::TYPE_HYSTERIA => self::buildHysteria($password, $item, $this->user),
+                Server::TYPE_VLESS => self::buildVless($password, $item),
+                Server::TYPE_ANYTLS => self::buildAnyTLS($password, $item),
+                default => '',
+            };
+            $line = rtrim((string) $line, "\r\n");
+            if ($line === '' || strpbrk($line, "\r\n") !== false) continue;
+            $used[strtoupper($name)] = true;
+            $nodes[$name] = $line;
         }
-        return response($uri)
-            ->header('content-type', 'text/plain')
-            ->header('Subscription-Userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}");
+        $user = $this->user;
+        $usage = "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}";
+        if (isset($user['expired_at'])) $usage .= '; expire='.(int) $user['expired_at'];
+        $response = response(LoonTemplate::render($template, $nodes, request()->getHost()), 200, [
+            'Content-Type' => 'text/plain; charset=utf-8',
+            'Cache-Control' => 'private, no-store',
+            'Subscription-Userinfo' => $usage,
+        ]);
+        $response->setVary('User-Agent', false);
+        return $response;
     }
-
 
     public static function buildShadowsocks($password, $server)
     {
@@ -192,7 +220,7 @@ class Loon extends AbstractProtocol
         switch ($tlsMode) {
             case 2: // Reality
                 if ($serverName = data_get($protocol_settings, 'reality_settings.server_name')) {
-                    $config[] = "tls-name={$serverName}";
+                    $config[] = "sni={$serverName}";
                 }
                 if ($pubkey = data_get($protocol_settings, 'reality_settings.public_key')) {
                     $config[] = "public-key={$pubkey}";
@@ -254,7 +282,7 @@ class Loon extends AbstractProtocol
 			"{$server['host']}",
 			"{$server['port']}",
 			"{$password}",
-			"alterId=0",
+			
 			"udp=true"
 		];
 
@@ -325,9 +353,13 @@ class Loon extends AbstractProtocol
 					$config[] = "host={$host}";
 				}
 				break;
-			default:
-				$config[] = "transport=tcp";
-				break;
+			case null:
+            case '':
+            case 'tcp':
+                $config[] = 'transport=tcp';
+                break;
+            default:
+                return '';
 		}
 
 		$config = array_filter($config);

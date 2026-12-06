@@ -31,6 +31,9 @@ admin = "public/assets/admin"
 if not (root / admin / "index.html").is_file():
     raise SystemExit("Missing vendored admin assets under public/assets/admin")
 paths = tracked(root)
+loon_template = "resources/rules/default.loon.conf"
+if loon_template not in paths or not (root / loon_template).read_text(encoding="utf-8").strip():
+    raise SystemExit("Missing packaged Loon default template")
 if f"{admin}/index.html" not in paths:
     raise SystemExit("Vendored admin assets are not tracked in git")
 with tarfile.open(out / "xboard-u-source-with-admin.tar.gz", "w:gz") as archive:

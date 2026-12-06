@@ -5,6 +5,8 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
+use App\Support\LoonTemplate;
+use Illuminate\Validation\ValidationException;
 use App\Services\MailService;
 use App\Services\TelegramService;
 use App\Services\ThemeService;
@@ -102,6 +104,7 @@ class ConfigController extends Controller
      */
     private function getConfigMappings(): array
     {
+        $loon = LoonTemplate::state();
         return [
             'invite' => [
                 'invite_force' => (bool) admin_setting('invite_force', 0),
@@ -209,7 +212,9 @@ class ConfigController extends Controller
                 // 保持向后兼容
                 'recaptcha_enable' => (bool) admin_setting('captcha_enable', 0)
             ],
+            'subscribe_template_meta' => ['loon' => array_intersect_key($loon, array_flip(['source', 'error']))],
             'subscribe_template' => [
+                'subscribe_template_loon' => $loon['text'],
                 'subscribe_template_singbox' => $this->formatTemplateContent(
                     subscribe_template('singbox') ?? '',
                     'json'
@@ -226,6 +231,18 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        if (array_key_exists('subscribe_template_loon', $data)) {
+            $value = $data['subscribe_template_loon'];
+            if (trim((string) $value) === '') {
+                $data['subscribe_template_loon'] = null;
+            } else {
+                try {
+                    LoonTemplate::compile($value);
+                } catch (\InvalidArgumentException $error) {
+                    throw ValidationException::withMessages(['subscribe_template_loon' => [$error->getMessage()]]);
+                }
+            }
+        }
         $oldToken = admin_setting('telegram_bot_token');
         $newToken = $data['telegram_bot_token'] ?? null;
         if (filled($oldToken) && filled($newToken) && $oldToken !== $newToken
@@ -246,6 +263,7 @@ class ConfigController extends Controller
             'subscribe_template_stash' => 'stash',
             'subscribe_template_surge' => 'surge',
             'subscribe_template_surfboard' => 'surfboard',
+            'subscribe_template_loon' => 'loon',
         ];
 
         foreach ($data as $k => $v) {

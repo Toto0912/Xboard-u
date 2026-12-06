@@ -252,6 +252,7 @@
   },
   "config": {
     "subtitle": "Параметры сайта, безопасность, подписки, шаблоны, почта и Telegram",
+    "loon": {"default": "Используется шаблон по умолчанию", "custom": "Используется свой шаблон", "fallback_default": "Временно используется шаблон по умолчанию", "reset": "Восстановить по умолчанию", "pending": "Сохраните, чтобы восстановить шаблон"},
     "subscribeTemplateDesc": "Настройка шаблонов sing-box JSON, Clash/Stash YAML и Surge/Surfboard",
     "mailTemplatesTitle": "Шаблоны писем",
     "mailTemplatesDesc": "Настройка писем подтверждения, уведомлений и напоминаний",

@@ -52,7 +52,9 @@ export interface ConfigMappings {
     default_remind_traffic: boolean;
     subscribe_path: string;
   };
+  subscribe_template_meta: { loon: { source: 'default' | 'custom' | 'fallback_default'; error?: string } };
   subscribe_template: {
+    subscribe_template_loon: string;
     subscribe_template_singbox: string;
     subscribe_template_clash: string;
     subscribe_template_clashmeta: string;

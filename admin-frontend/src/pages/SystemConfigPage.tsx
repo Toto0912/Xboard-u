@@ -819,7 +819,7 @@ export default function SystemConfigPage() {
           )}
 
           {activeSection === 'subscribe_template' && (
-            <SubscribeTemplateSection initial={form.subscribe_template} />
+            <SubscribeTemplateSection initial={form.subscribe_template} meta={form.subscribe_template_meta.loon} />
           )}
 
           {activeSection === 'invite' && (

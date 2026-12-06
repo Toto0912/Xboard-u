@@ -25,7 +25,7 @@ import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
 import { formatTemplate, getTemplateDiagnostics } from '@/lib/templateTools';
 
-export type MonacoLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'text';
+export type MonacoLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'loon' | 'text';
 
 interface MonacoEditorCoreProps {
   value: string;
@@ -80,37 +80,40 @@ function ensureMonacoSetup(): void {
     },
   });
 
-  monaco.languages.register({ id: 'surge-conf' });
-  monaco.languages.setMonarchTokensProvider('surge-conf', {
-    tokenizer: {
-      root: [
-        [/^#!.*$/, 'metatag'],
-        [/^\s*[#;].*$/, 'comment'],
-        [/^\s*\[[^\]\n]+\]/, 'keyword'],
-        [/^\s*[A-Za-z0-9_.-]+(?=\s*=)/, 'attribute.name'],
-        [/\$[a-zA-Z_][a-zA-Z0-9_]*/, 'variable.predefined'],
-        [/https?:\/\/[^\s,]+/, 'string'],
-        [/"([^"\\]|\\.)*"/, 'string'],
-        [/'([^'\\]|\\.)*'/, 'string'],
-        [
-          /\b(?:DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN-SET|DOMAIN|IP-CIDR6|IP-CIDR|GEOIP|RULE-SET|USER-AGENT|URL-REGEX|PROCESS-NAME|DEST-PORT|SRC-IP|IN-PORT|PROTOCOL|AND|OR|NOT|FINAL)\b/,
-          'keyword',
+  for (const id of ['surge-conf', 'loon-conf']) {
+    monaco.languages.register({ id });
+    monaco.languages.setMonarchTokensProvider(id, {
+      tokenizer: {
+        root: [
+          [/^#!.*$/, 'metatag'],
+          [/^\s*[#;].*$/, 'comment'],
+          [/^\s*\[[^\]\n]+\]/, 'keyword'],
+          [/^\s*[A-Za-z0-9_.-]+(?=\s*=)/, 'attribute.name'],
+          [/\$[a-zA-Z_][a-zA-Z0-9_]*/, 'variable.predefined'],
+          [/https?:\/\/[^\s,]+/, 'string'],
+          [/"([^"\\]|\\.)*"/, 'string'],
+          [/'([^'\\]|\\.)*'/, 'string'],
+          [
+            /\b(?:DOMAIN-SUFFIX|DOMAIN-KEYWORD|DOMAIN-SET|DOMAIN|IP-CIDR6|IP-CIDR|GEOIP|RULE-SET|USER-AGENT|URL-REGEX|PROCESS-NAME|DEST-PORT|SRC-IP|IN-PORT|PROTOCOL|AND|OR|NOT|FINAL)\b/,
+            'keyword',
+          ],
+          [
+            /\b(?:DIRECT|REJECT|REJECT-TINYGIF|REJECT-DROP|Proxy|select|url-test|fallback|load-balance|ssid)\b/,
+            'type.identifier',
+          ],
+          [/\b(?:true|false)\b/i, 'keyword'],
+          [/\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\b/, 'number'],
+          [/\b\d+(?:\.\d+)?\b/, 'number'],
+          [/[=:,]/, 'delimiter'],
         ],
-        [
-          /\b(?:DIRECT|REJECT|REJECT-TINYGIF|REJECT-DROP|Proxy|select|url-test|fallback|load-balance|ssid)\b/,
-          'type.identifier',
-        ],
-        [/\b(?:true|false)\b/i, 'keyword'],
-        [/\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\b/, 'number'],
-        [/\b\d+(?:\.\d+)?\b/, 'number'],
-        [/[=:,]/, 'delimiter'],
-      ],
-    },
-  });
+      },
+    });
+  }
 
   for (const [langId, toolKind] of [
     ['yaml', 'yaml'],
     ['surge-conf', 'conf'],
+    ['loon-conf', 'loon'],
   ] as const) {
     monaco.languages.registerDocumentFormattingEditProvider(langId, {
       provideDocumentFormattingEdits(model) {
@@ -138,6 +141,8 @@ function toMonacoLang(lang: MonacoLanguage): string {
       return 'yaml';
     case 'html':
       return 'html';
+    case 'loon':
+      return 'loon-conf';
     case 'conf':
       return 'surge-conf';
     default:
@@ -149,7 +154,7 @@ function updateCustomMarkers(
   model: monaco.editor.ITextModel,
   language: MonacoLanguage,
 ): void {
-  if (language !== 'yaml' && language !== 'conf') {
+  if (language !== 'yaml' && language !== 'conf' && language !== 'loon') {
     monaco.editor.setModelMarkers(model, 'xboard-validator', []);
     return;
   }
@@ -178,6 +183,7 @@ export default function MonacoEditorCore({
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelRef = useRef<monaco.editor.ITextModel | null>(null);
   const onChangeRef = useRef(onChange);
+  const syncingValue = useRef(false);
   const languageRef = useRef(language);
   const markerTimerRef = useRef<number | null>(null);
 
@@ -214,7 +220,7 @@ export default function MonacoEditorCore({
 
     const sub = model.onDidChangeContent(() => {
       const next = model.getValue();
-      onChangeRef.current(next);
+      if (!syncingValue.current) onChangeRef.current(next);
 
       if (markerTimerRef.current !== null) {
         window.clearTimeout(markerTimerRef.current);
@@ -257,7 +263,12 @@ export default function MonacoEditorCore({
     const model = modelRef.current;
     if (!model) return;
     if (model.getValue() !== value) {
-      model.setValue(value);
+      syncingValue.current = true;
+      try {
+        model.setValue(value);
+      } finally {
+        syncingValue.current = false;
+      }
       updateCustomMarkers(model, languageRef.current);
     }
   }, [value]);

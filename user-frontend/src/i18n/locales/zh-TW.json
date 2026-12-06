@@ -125,6 +125,7 @@
     "copySubUrl": "複製訂閱網址",
     "scanQrCode": "掃描 QR Code 訂閱",
     "qrModalDesc": "使用支援掃碼的用戶端掃描下方 QR Code 匯入訂閱",
+    "loonProfile": "Loon 將匯入完整設定，包含節點、策略群組與規則。",
     "importTo": "匯入到 {{client}}",
     "viewDocsBtn": "不會使用？查看使用教學"
   },

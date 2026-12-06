@@ -1,0 +1,129 @@
+<?php
+
+namespace Tests\Feature\Admin;
+
+use App\Models\Server;
+use App\Models\SubscribeTemplate;
+use App\Models\User;
+use App\Support\LoonTemplate;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class LoonSubscriptionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private string $key = 'subscribe_template_loon';
+    private string $api;
+    private User $user;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        SubscribeTemplate::flushCache('loon');
+        $this->api = '/api/v2/'.hash('crc32b', config('app.key')).'/config';
+        $this->user = User::create(['uuid'=>'488cb83e-e7f0-4c56-a939-dcb20f87422a','token'=>str_repeat('b',32),
+            'email'=>'loon@example.test','password'=>'unused','group_id'=>1,'u'=>12,'d'=>34,'transfer_enable'=>10000,'expired_at'=>null,'is_admin'=>true]);
+    }
+
+    private function node(string $name, string $type, array $settings): void
+    {
+        Server::create(['name'=>$name,'type'=>$type,'host'=>'node.example','port'=>443,'server_port'=>443,'group_ids'=>[1],
+            'show'=>true,'enabled'=>true,'rate'=>1,'protocol_settings'=>$settings]);
+    }
+
+    public function test_migration_custom_default_repair_and_validation_before_any_writes(): void
+    {
+        Sanctum::actingAs($this->user);
+        $default = file_get_contents(resource_path('rules/default.loon.conf'));
+        $migration = require database_path('migrations/2026_12_06_000001_add_loon_subscription_template.php');
+        $template = SubscribeTemplate::whereName('loon');
+        $template->delete();
+        $migration->up();
+        $this->assertNull($template->value('content'));
+        $this->postJson("$this->api/save", [$this->key=>$default])->assertOk();
+        $migration->up();
+        $this->assertSame(1,$template->count());
+        $this->assertSame($default,$template->value('content'));
+        $this->getJson("$this->api/fetch?key=subscribe_template_meta")->assertOk()->assertJsonPath('data.subscribe_template_meta.loon.source','custom');
+        admin_setting(['app_url'=>'https://panel.test']);
+        $external = $default."\n[Remote Proxy]\nother = https://other.test/s/".str_repeat('a',32);
+        $this->assertNotEmpty(LoonTemplate::compile($external));
+        foreach ([
+            str_replace('$proxies','# $proxies',$default),
+            str_replace('$proxy_group','absent-member',$default),
+            str_replace('FINAL,Available','FINAL,missing',$default),
+            $default."\n[Host]\na=1.2.3.4",
+            $default."\n[DNS]\ndns-server=system",
+            $default."\n[Remote Proxy]\ncopy = https://panel.test/s/".str_repeat('a',32),
+            str_replace('[General]','# [General]',$default),
+        ] as $invalid) {
+            $this->postJson("$this->api/save",['app_name'=>'wrong-name',$this->key=>$invalid])->assertUnprocessable()->assertJsonValidationErrors($this->key);
+            $this->assertNotSame('wrong-name',admin_setting('app_name'));
+            $this->assertSame($default,$template->value('content'));
+        }
+        SubscribeTemplate::setContent('loon', "[General]\n[Host]\nbad = 127.0.0.1");
+        $this->getJson("$this->api/fetch")->assertOk()->assertJsonPath('data.subscribe_template_meta.loon.source','fallback_default')
+            ->assertJsonPath('data.subscribe_template.'.$this->key,"[General]\n[Host]\nbad = 127.0.0.1");
+        $this->assertStringContainsString('line 3',LoonTemplate::state()['error']);
+        $this->assertStringContainsString('FINAL,Available',$this->get('/s/'.$this->user->token,['User-Agent'=>'Loon/1014'])->getContent());
+        $custom=$default."\n# custom\n[Host]\n# no active entries\n";
+        $this->postJson("$this->api/save",[$this->key=>$custom])->assertOk();
+        $this->postJson("$this->api/save",['subscribe_template_surge'=>'other draft'])->assertOk();
+        $this->assertSame($custom,LoonTemplate::state()['text']);
+        foreach (['   ',null] as $empty) {
+            $this->postJson("$this->api/save",[$this->key=>$empty])->assertOk();
+            $this->assertNull($template->value('content'));
+            $this->assertSame('default',LoonTemplate::state()['source']);
+        }
+    }
+
+    public function test_real_routes_filter_versions_and_emit_only_valid_group_members(): void
+    {
+        $this->node('legacy-HY','hysteria',['version'=>1]);
+        $this->node('hy-two','hysteria',['version'=>2]);
+        $this->node('reality-T','trojan',['tls'=>2,'reality_settings'=>['server_name'=>'cover.test','public_key'=>'pk','short_id'=>'ab']]);
+        $this->node('ordinary-T','trojan',['tls'=>1]);
+        $this->node('not-xhttp','vless',['network'=>'xhttp']);
+        $this->node('valid-ws','vless',['network'=>'ws','network_settings'=>['path'=>'/ws']]);
+        $this->node('重复💡,$proxies','shadowsocks',['cipher'=>'aes-128-gcm']);
+        $this->node('重复💡,$proxies','vmess',['network'=>'tcp']);
+        $this->node('DIRECT','anytls',[]);
+        $this->node('Available','vless',['network'=>'tcp']);
+        foreach ([
+            ['Loon/3.1.2',false,false],['Loon/636',false,false],['Loon/3.1.3',true,false],
+            ['Loon/3.2.1',true,false],['Loon/637',true,false],['Loon/969',true,false],
+            ['Loon/970',true,true],['Loon/3.5.0',true,true],['Loon/3.5.0 (969)',true,false],
+            ['Loon/1014 CFNetwork/3896 Darwin/27',true,true],['CFNetwork/3896',true,false]
+        ] as [$ua,$hy,$reality]) {
+            $r=$this->get('/s/'.$this->user->token.'?flag=loon',['User-Agent'=>$ua])->assertOk();
+            $body=$r->getContent();
+            $this->assertSame($hy,str_contains($body,'hy-two=Hysteria2'),$ua);
+            $this->assertSame($reality,str_contains($body,'reality-T=trojan'),$ua);
+            foreach (['legacy-HY','not-xhttp'] as $name) $this->assertStringNotContainsString($name,$body);
+            foreach (['valid-ws=VLESS','transport=ws','DIRECT (2)=anytls','Available (2)=VLESS','重复💡 $proxies (2)'] as $str) $this->assertStringContainsString($str,$body);
+            $this->assertStringNotContainsString('VLESS,node.example,443,'.$this->user->uuid.',alterId',$body);
+            $this->assertSame('text/plain; charset=utf-8',$r->headers->get('Content-Type'));
+            $this->assertTrue($r->headers->hasCacheControlDirective('no-store'));
+            $this->assertTrue($r->headers->hasCacheControlDirective('private'));
+            $this->assertContains('User-Agent',$r->getVary());
+            $this->assertSame('upload=12; download=34; total=10000',$r->headers->get('Subscription-Userinfo'));
+            if ($ua === 'CFNetwork/3896') $this->assertStringContainsString('ordinary-T=trojan',$body);
+        }
+        $this->user->update(['expired_at'=>time()+3600]);
+        $r=$this->get('/api/v1/client/subscribe?token='.$this->user->token.'&types=naive',['User-Agent'=>'Loon/1014'])->assertOk();
+        $this->assertStringContainsString('Available = select,REJECT',$r->getContent());
+        $this->assertStringContainsString('expire='.$this->user->expired_at,$r->headers->get('Subscription-Userinfo'));
+        $this->user->update(['expired_at'=>time()-1]);
+        $this->get('/s/'.$this->user->token,['User-Agent'=>'Loon/1014'])->assertForbidden();
+    }
+
+    public function test_empty_dynamic_groups_still_reference_valid_policies(): void
+    {
+        $body="[General]\n[Proxy]\n\$proxies\nstatic = Shadowsocks,localhost,8000,aes-128-gcm,pw\n[Proxy Group]\nA = url-test,\$proxy_group,url=https://test.example\nB = fallback,static,\$proxy_group,interval=30\n[Rule]\nFINAL,A";
+        $result=LoonTemplate::render(LoonTemplate::compile($body),[],'panel.test');
+        $this->assertStringContainsString("A = select,REJECT\nB = fallback,static,interval=30",$result);
+    }
+}
+
