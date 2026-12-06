@@ -8,7 +8,7 @@ export default defineConfig(({ command, mode }) => {
   const apiTarget = env.VITE_DEV_API_TARGET || 'http://127.0.0.1:7001';
 
   return {
-    base: command === 'build' ? '/theme/Xboard/assets/' : '/',
+    base: command === 'build' ? './' : '/',
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

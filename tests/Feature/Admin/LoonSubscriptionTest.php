@@ -134,6 +134,7 @@ class LoonSubscriptionTest extends TestCase
 
     public function test_full_profile_points_to_a_refreshable_per_user_source(): void
     {
+        admin_setting(['subscribe_url' => '', 'app_url' => '']);
         $base = 'http://panel.test:8123/api/v1/client/subscribe';
         $url = $base.'?token='.$this->user->token.'&filter=Hong%20Kong&flag=loon';
         $profile = $this->get($url)->assertOk()->getContent();
@@ -189,7 +190,7 @@ class LoonSubscriptionTest extends TestCase
             $this->assertSame('Hong Kong', $query['filter']);
             $this->assertSame('shadowsocks', $query['types']);
             $this->assertArrayNotHasKey('token', $query);
-            $this->assertStringContainsString('DOMAIN,subscriptions.example.test,DIRECT', $profile);
+            $this->assertStringNotContainsString('DOMAIN,subscriptions.example.test,DIRECT', $profile);
             $this->assertStringNotContainsString('backend.test', $profile);
             // The reverse proxy removes its public /edge prefix and substitutes its upstream Host.
             $response = $this->get($origin.substr(parse_url($match[1], PHP_URL_PATH), strlen('/edge')).'?'.parse_url($match[1], PHP_URL_QUERY));
@@ -201,9 +202,15 @@ class LoonSubscriptionTest extends TestCase
 
     public function test_existing_inline_template_keeps_its_nodes(): void
     {
+        admin_setting(['subscribe_url' => 'https://published.example.test:8443/edge']);
         SubscribeTemplate::setContent('loon', "[General]\n[Proxy]\n\$proxies\n[Proxy Group]\nAll = select,\$proxy_group\n[Rule]\nFINAL,All\n");
         $this->node('inline-A', 'shadowsocks', ['cipher'=>'aes-128-gcm']);
-        $this->assertStringContainsString('inline-A=Shadowsocks', $this->get('/s/'.$this->user->token.'?flag=loon')->assertOk()->getContent());
+        $body = $this->get('http://origin.test/s/'.$this->user->token.'?flag=loon')->assertOk()->getContent();
+        $this->assertStringContainsString('inline-A=Shadowsocks', $body);
+        $this->assertStringNotContainsString("DOMAIN,published.example.test,DIRECT", $body);
+        $this->assertStringContainsString("FINAL,All", $body);
+        $this->assertStringNotContainsString('origin.test', $body);
+        $this->assertStringNotContainsString('[Remote Proxy]', $body);
     }
 
     public function test_empty_dynamic_groups_still_reference_valid_policies(): void

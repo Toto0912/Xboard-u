@@ -8,7 +8,7 @@ use InvalidArgumentException;
 
 final class LoonTemplate
 {
-    public const CACHE_KEY = 'subscribe_template:loon:remote-nodes:v1';
+    public const CACHE_KEY = 'subscribe_template:loon:remote-nodes:v2';
     private const BUILTINS = ['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-IMG', 'REJECT-DICT', 'REJECT-ARRAY'];
 
     public static function state(): array
@@ -158,9 +158,9 @@ final class LoonTemplate
         return in_array(strtolower($host), $hosts, true);
     }
 
-    public static function render(array $template, array $nodes, string $host, ?string $nodesUrl = null): string
+    public static function render(array $template, array $nodes, array|string $hosts, ?string $nodesUrl = null): string
     {
-        $lines = $template['lines'];
+        $lines = SubscriptionAddress::expandDomainLines($template['lines'], (array) $hosts);
         foreach ($lines as $i => $line) {
             if ($i === $template['remoteLine']) {
                 if ($nodesUrl === null) throw new InvalidArgumentException('Missing node subscription URL');
@@ -184,11 +184,6 @@ final class LoonTemplate
                     }
                 }
                 $lines[$i] = $name.' = '.($hasMember ? implode(',', [$type, ...$members]) : 'select,REJECT');
-            } elseif (trim($line) === 'DOMAIN,$subs_domain,DIRECT' && filter_var(trim($host,'[]'), FILTER_VALIDATE_IP)) {
-                $ip = trim($host,'[]');
-                $lines[$i] = str_contains($ip, ':') ? "IP-CIDR6,$ip/128,DIRECT" : "IP-CIDR,$ip/32,DIRECT";
-            } else {
-                $lines[$i] = strtr($line, ['$subs_domain' => $host]);
             }
         }
         return rtrim(implode("\n", $lines))."\n";

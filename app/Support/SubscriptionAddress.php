@@ -1,0 +1,169 @@
+<?php
+
+namespace App\Support;
+
+use App\Services\Plugin\HookManager;
+use App\Utils\Helper;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Uri;
+
+final class SubscriptionAddress
+{
+    private function __construct(
+        public readonly string $url,
+        public readonly array $hosts,
+        public readonly ?string $browserPath,
+    ) {}
+
+    public static function forToken(string $token, ?string $override = null, bool $legacy = false): self
+    {
+        $request = request();
+        $origins = Helper::subscriptionOrigins();
+        $site = trim((string) admin_setting('app_url', ''));
+        $base = $override ?: ($origins ? Helper::replaceByPattern(Arr::random($origins)) : $site);
+        $browserFallback = $base === '';
+        if ($browserFallback) {
+            $prefix = $request->getBaseUrl();
+            // Honor the subscription mount without changing URL generation for other routes.
+            if ($request->isFromTrustedProxy() && !($request::getTrustedHeaderSet() & $request::HEADER_X_FORWARDED_PREFIX)) {
+                $forwarded = $request->headers->get('X-Forwarded-Prefix', '');
+                if (str_starts_with($forwarded, '/') && !str_contains($forwarded, ',')) {
+                    $prefix = rtrim($forwarded, '/').$prefix;
+                }
+            }
+            if (!str_starts_with($prefix, '/') || preg_match('~[?#\\\\\x00-\x1f]|^//~', $prefix)) {
+                $prefix = '';
+            }
+            $base = $request->getSchemeAndHttpHost().$prefix;
+        }
+        $route = app('router')->getRoutes()->getByName($legacy ? 'client.subscribe.legacy' : 'client.subscribe');
+        $path = '/'.str_replace('{token}', rawurlencode($token), ltrim($route->uri(), '/'));
+        // Append the route before query parameters on a configured public base.
+        $split = strcspn($base, '?#');
+        $generated = rtrim(substr($base, 0, $split), '/').$path.substr($base, $split);
+        if ($legacy) {
+            $generated = self::mergeQuery($generated, ['token' => $token]);
+        }
+        $url = HookManager::filter('subscribe.url', $generated);
+        $hosts = [(string) parse_url($url, PHP_URL_HOST)];
+        foreach ($origins as $origin) {
+            $host = strtolower((string) parse_url($origin, PHP_URL_HOST));
+            if (str_contains($host, '[') && !filter_var(trim($host, '[]'), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+                $observed = $request->getHost();
+                if (self::matchesDynamicHost($host, $observed)) {
+                    $hosts[] = $observed;
+                }
+            } else {
+                $hosts[] = $host;
+            }
+        }
+        $hosts = array_map(static fn ($host) => strtolower(trim($host, '[]')), $hosts);
+        $hosts = array_filter($hosts, static fn ($host) => filter_var($host, FILTER_VALIDATE_IP)
+            || filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME));
+        // A trusted server mount is root-relative. Otherwise let the theme resolve
+        // the route against the directory where its hash-router shell is deployed.
+        $browserPath = $browserFallback && $url === $generated
+            ? ($prefix === '' ? '.'.$path : rtrim($prefix, '/').$path)
+            : null;
+        return new self($url, array_values(array_unique($hosts)), $browserPath);
+    }
+
+    private static function matchesDynamicHost(string $pattern, string $host): bool
+    {
+        $parts = preg_split('/(\[uuid\]|\[\d+-\d+\])/', $pattern, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $regex = '';
+        $ranges = [];
+        foreach ($parts as $part) {
+            if ($part === '[uuid]') {
+                $regex .= '(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})';
+            } elseif (preg_match('/^\[(\d+)-(\d+)\]$/D', $part, $range)) {
+                $regex .= '(0|[1-9][0-9]*)';
+                $ranges[] = [(int) $range[1], (int) $range[2]];
+            } else {
+                $regex .= preg_quote($part, '~');
+            }
+        }
+        if (!preg_match('~^'.$regex.'$~iD', $host, $matches)) {
+            return false;
+        }
+        foreach ($ranges as $index => $range) {
+            $number = $matches[$index + 1];
+            if ($number < min($range) || $number > max($range)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public function updateUrl(array $format): string
+    {
+        $request = request();
+        $target = Uri::of($this->url);
+        $params = $request->only(['types', 'filter']);
+        if (strcasecmp($target->scheme().'://'.$target->authority(), $request->getSchemeAndHttpHost()) === 0
+            && is_string($request->query('entry')) && !$target->query()->has('entry')) {
+            $params['entry'] = $request->query('entry');
+        }
+        return self::mergeQuery($this->url, $params + $format, ['flag', 'loon_nodes']);
+    }
+
+    /** Keep unrelated signed or repeated query parameters in their original wire form. */
+    private static function mergeQuery(string $url, array $params, array $remove = []): string
+    {
+        [$address, $fragment] = array_pad(explode('#', $url, 2), 2, null);
+        [$path, $query] = array_pad(explode('?', $address, 2), 2, '');
+        $replace = array_fill_keys(array_merge(array_keys($params), $remove), true);
+        $pairs = [];
+        $hasToken = false;
+        foreach (explode('&', $query) as $pair) {
+            $key = urldecode(explode('=', $pair, 2)[0]);
+            if ($pair === '' || isset($replace[$key]) || ($key === 'token' && $hasToken)) {
+                continue;
+            }
+            $pairs[] = $pair;
+            $hasToken = $hasToken || $key === 'token';
+        }
+        $extra = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
+        if ($extra !== '') {
+            $pairs[] = $extra;
+        }
+        return $path.($pairs ? '?'.implode('&', $pairs) : '').($fragment === null ? '' : '#'.$fragment);
+    }
+
+    private static function directRule(string $host): string
+    {
+        $ip = trim($host, '[]');
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
+            return "IP-CIDR6,$ip/128,DIRECT";
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return "IP-CIDR,$ip/32,DIRECT";
+        }
+        return "DOMAIN,$host,DIRECT";
+    }
+
+    /** Keep original line indexes for compiled Loon templates. */
+    public static function expandDomainLines(array $lines, array $hosts, string $newline = "\n"): array
+    {
+        $rules = array_map(self::directRule(...), $hosts);
+        $inRules = false;
+        foreach ($lines as $index => $line) {
+            $trimmed = trim($line);
+            if (str_starts_with($trimmed, '[')) {
+                $inRules = strcasecmp($trimmed, '[Rule]') === 0;
+            }
+            if ($inRules && preg_match('/^DOMAIN\s*,\s*\$subs_domain\s*,\s*DIRECT\s*(,.*)?$/iD', $trimmed, $match)) {
+                $lines[$index] = implode($newline, array_map(static fn ($rule) => $rule.($match[1] ?? ''), $rules));
+            } else {
+                $lines[$index] = str_replace('$subs_domain', $hosts[0] ?? '', $line);
+            }
+        }
+        return $lines;
+    }
+
+    public function expandDomains(string $template): string
+    {
+        $newline = str_contains($template, "\r\n") ? "\r\n" : "\n";
+        return implode($newline, self::expandDomainLines(preg_split('/\r?\n/', $template), $this->hosts, $newline));
+    }
+}

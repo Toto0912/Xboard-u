@@ -35,6 +35,7 @@ export interface UserSubscribe {
   next_reset_at?: number | null;
   plan?: PlanItem | null;
   subscribe_url: string;
+  subscribe_browser_path?: string;
   reset_day?: number | null;
 }
 
@@ -74,6 +75,14 @@ export async function fetchUserInfo(): Promise<UserInfo> {
 
 export async function fetchUserSubscribe(): Promise<UserSubscribe> {
   const res = await apiRequest<UserSubscribe>('/user/getSubscribe');
+  const path = res.data.subscribe_browser_path;
+  if (path && /^(?:\.\/|\/(?!\/))/.test(path) && !/[\\\u0000-\u001f]/.test(path)) {
+    const mount = new URL(window.routerBase || '/', window.location.origin);
+    const url = new URL(path, mount);
+    if (url.origin === window.location.origin) {
+      return { ...res.data, subscribe_url: url.href };
+    }
+  }
   return res.data;
 }
 

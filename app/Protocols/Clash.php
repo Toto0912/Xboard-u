@@ -85,9 +85,6 @@ class Clash extends AbstractProtocol
         $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
         $config['proxy-groups'] = ClashProxyGroups::appendNodes($config['proxy-groups'], $proxies);
 
-        $config = $this->buildRules($config);
-
-
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
         return response($yaml)
             ->header('content-type', 'text/yaml')
@@ -95,19 +92,6 @@ class Clash extends AbstractProtocol
             ->header('profile-update-interval', '24')
             ->header('content-disposition', 'attachment;filename*=UTF-8\'\'' . rawurlencode($appName))
             ->header('profile-web-page-url', admin_setting('app_url'));
-    }
-
-    /**
-     * Build the rules for Clash.
-     */
-    public function buildRules($config)
-    {
-        // Force the current subscription domain to be a direct rule
-        if ($rule = ClashTemplate::subscriptionRule()) {
-            array_unshift($config['rules'], $rule);
-        }
-
-        return $config;
     }
 
     public static function buildShadowsocks($uuid, $server)

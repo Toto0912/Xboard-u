@@ -6,10 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ $title }}</title>
   <script>
-    window.routerBase = "/";
+    // Hash routes live after '#'; the shell's directory is the public deployment base.
+    window.routerBase = new URL('./', document.baseURI).pathname;
     window.settings = {
       title: @json($title),
-      assets_path: @json('/theme/' . $theme . '/assets'),
+      assets_path: @json('./theme/' . $theme . '/assets'),
       theme: {
         color: @json($theme_config['theme_color'] ?? 'default'),
       },
@@ -76,13 +77,13 @@
 
   @if($entry && count($scripts) > 0)
     @foreach($styles as $css)
-      <link rel="stylesheet" crossorigin href="/theme/{{ $theme }}/assets/{{ $css }}" />
+      <link rel="stylesheet" crossorigin href="./theme/{{ $theme }}/assets/{{ $css }}" />
     @endforeach
     @foreach($preloads as $preload)
-      <link rel="modulepreload" crossorigin href="/theme/{{ $theme }}/assets/{{ $preload }}" />
+      <link rel="modulepreload" crossorigin href="./theme/{{ $theme }}/assets/{{ $preload }}" />
     @endforeach
     @foreach($scripts as $js)
-      <script type="module" crossorigin src="/theme/{{ $theme }}/assets/{{ $js }}"></script>
+      <script type="module" crossorigin src="./theme/{{ $theme }}/assets/{{ $js }}"></script>
     @endforeach
   @endif
 </head>

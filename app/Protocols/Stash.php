@@ -181,10 +181,6 @@ class Stash extends AbstractProtocol
 
         $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
         $config['proxy-groups'] = ClashProxyGroups::appendNodes($config['proxy-groups'], $proxies);
-        // Force the current subscription domain to be a direct rule
-        if ($rule = ClashTemplate::subscriptionRule()) {
-            array_unshift($config['rules'], $rule);
-        }
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP);
         return response($yaml)

@@ -149,7 +149,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
             SubscribeTemplate::setContent($name, "proxies: []\nproxy-groups: []\nrules: []\nlabel: '\$app_name'\n");
             $conf = Yaml::parse((new $class($this->user, []))->handle()->getContent());
             $this->assertSame($site, $conf['label']);
-            $this->assertContains('DOMAIN,subs.example.test,DIRECT', $conf['rules']);
+            $this->assertSame([], $conf['rules']);
             SubscribeTemplate::flushCache($name);
         }
     }

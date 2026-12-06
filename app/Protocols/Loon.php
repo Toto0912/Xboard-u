@@ -5,8 +5,8 @@ namespace App\Protocols;
 use App\Support\AbstractProtocol;
 use App\Models\Server;
 use App\Support\LoonTemplate;
+use App\Support\SubscriptionAddress;
 use App\Utils\Helper;
-use Illuminate\Support\Uri;
 
 class Loon extends AbstractProtocol
 {
@@ -56,9 +56,12 @@ class Loon extends AbstractProtocol
             $body = $nodes ? base64_encode(implode("\n", $nodes)."\n") : '';
         } else {
             $nodes = $template['proxyLine'] === null ? [] : $this->nodeLines($template['names']);
-            $nodesUrl = $template['remoteLine'] === null ? null : $this->nodeSubscriptionUrl();
-            $host = $nodesUrl === null ? request()->getHost() : parse_url($nodesUrl, PHP_URL_HOST);
-            $body = LoonTemplate::render($template, $nodes, $host ?? request()->getHost(), $nodesUrl);
+            $remote = $template['remoteLine'] !== null;
+            $address = $remote || str_contains(implode("\n", $template['lines']), '$subs_domain')
+                ? SubscriptionAddress::forToken($this->user['token'], legacy: request()->routeIs('client.subscribe.legacy') && !Helper::subscriptionOrigins())
+                : null;
+            $nodesUrl = $remote ? $address->updateUrl(['loon_nodes' => '1']) : null;
+            $body = LoonTemplate::render($template, $nodes, $address?->hosts ?? [], $nodesUrl);
         }
         $user = $this->user;
         $usage = "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}";
@@ -70,16 +73,6 @@ class Loon extends AbstractProtocol
         ]);
         $response->setVary('User-Agent', false);
         return $response;
-    }
-
-    private function nodeSubscriptionUrl(): string
-    {
-        if (blank(admin_setting('subscribe_url'))) {
-            return request()->fullUrlWithQuery(['loon_nodes' => '1']);
-        }
-
-        $publicUrl = Helper::getSubscribeUrl($this->user['token']);
-        return (string) Uri::of($publicUrl)->withQuery(request()->only(['types', 'filter']) + ['loon_nodes' => '1']);
     }
 
     private function nodeLines(array $used): array

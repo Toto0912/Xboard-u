@@ -26,19 +26,4 @@ final class ClashTemplate
         }
         return $result;
     }
-
-    public static function subscriptionRule(): ?string
-    {
-        $host = trim(request()->getHost(), '[]');
-        if ($host === '') {
-            return null;
-        }
-        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            return "IP-CIDR6,{$host}/128,DIRECT,no-resolve";
-        }
-        if (filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-            return "IP-CIDR,{$host}/32,DIRECT,no-resolve";
-        }
-        return "DOMAIN,{$host},DIRECT";
-    }
 }

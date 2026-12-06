@@ -159,10 +159,14 @@ class UserController extends Controller
             }
             $user['can_purchase_reset'] = PlanService::canPurchaseReset($user['plan'], $user);
         }
-        $user['subscribe_url'] = Helper::getSubscribeUrl($user['token']);
+        $address = \App\Support\SubscriptionAddress::forToken($user['token']);
+        $user['subscribe_url'] = $address->url;
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
         $user = HookManager::filter('user.subscribe.response', $user);
+        if ($address->browserPath !== null && data_get($user, 'subscribe_url') === $address->url) {
+            data_set($user, 'subscribe_browser_path', $address->browserPath);
+        }
         return $this->success($user);
     }
 

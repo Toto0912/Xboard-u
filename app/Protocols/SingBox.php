@@ -113,7 +113,6 @@ class SingBox extends AbstractProtocol
         $appName = admin_setting('app_name', 'XBoard');
         $this->config = $this->loadConfig();
         $this->buildOutbounds();
-        $this->buildRule();
         $this->adaptConfigForVersion();
         $user = $this->user;
 
@@ -228,27 +227,17 @@ class SingBox extends AbstractProtocol
         $outbounds = array_merge($outbounds, $proxies);
         // Keep template references valid when a subscription contains no usable
         // nodes or a group filter matches none. Never fabricate a proxy node.
-        $directTag = null;
-        foreach ($outbounds as $entry) {
-            if ($entry['type'] === 'direct') {
-                $directTag = $entry['tag'];
-                break;
-            }
-        }
-        $newDirectTag = 'xboard-empty-direct';
-        while (in_array($newDirectTag, array_column($outbounds, 'tag'), true)) {
-            $newDirectTag .= '-fallback';
-        }
-        $needsDirect = false;
-        foreach ($outbounds as &$outbound) {
+        $emptyGroups = [];
+        foreach ($outbounds as $index => $outbound) {
             if (in_array($outbound['type'], ['selector', 'urltest'], true) && empty($outbound['outbounds'])) {
-                $outbound['outbounds'] = [$directTag ?? $newDirectTag];
-                $needsDirect = $directTag === null;
+                $emptyGroups[] = $index;
             }
         }
-        unset($outbound);
-        if ($needsDirect) {
-            $outbounds[] = ['type' => 'direct', 'tag' => $newDirectTag];
+        if ($emptyGroups) {
+            $tag = $this->ensureDirectOutbound($outbounds);
+            foreach ($emptyGroups as $index) {
+                $outbounds[$index]['outbounds'] = [$tag];
+            }
         }
         $this->config['outbounds'] = $outbounds;
         return $outbounds;
@@ -336,13 +325,26 @@ class SingBox extends AbstractProtocol
         return [];
     }
 
-    /**
-     * Build rule
-     */
-    protected function buildRule()
+    private static function isDirectOutbound(array $outbound): bool
     {
-        $rules = $this->config['route']['rules'];
-        $this->config['route']['rules'] = $rules;
+        return $outbound['type'] === 'direct' && !empty($outbound['tag'])
+            && empty($outbound['detour']) && empty($outbound['override_address']) && empty($outbound['override_port']);
+    }
+
+    private function ensureDirectOutbound(array &$outbounds): string
+    {
+        foreach ($outbounds as $outbound) {
+            if (self::isDirectOutbound($outbound)) {
+                return $outbound['tag'];
+            }
+        }
+        $tag = 'xboard-empty-direct';
+        $tags = array_merge(array_column($outbounds, 'tag'), array_column($this->config['endpoints'] ?? [], 'tag'));
+        while (in_array($tag, $tags, true)) {
+            $tag .= '-fallback';
+        }
+        $outbounds[] = ['type' => 'direct', 'tag' => $tag];
+        return $tag;
     }
 
     /**

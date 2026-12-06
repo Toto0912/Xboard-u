@@ -2,7 +2,7 @@
 
 namespace App\Utils;
 
-use App\Services\Plugin\HookManager;
+use App\Support\SubscriptionAddress;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Validator;
 
@@ -150,26 +150,18 @@ class Helper
         }
     }
 
+    public static function subscriptionOrigins(): array
+    {
+        $origins = explode(',', (string) admin_setting('subscribe_url', ''));
+        return array_values(array_filter(array_map('trim', $origins), static function ($origin) {
+            $parts = parse_url($origin);
+            return !empty($parts['host']) && in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true);
+        }));
+    }
+
     public static function getSubscribeUrl(string $token, $subscribeUrl = null)
     {
-        $path = route('client.subscribe', ['token' => $token], false);
-        
-        if ($subscribeUrl) {
-            $finalUrl = rtrim($subscribeUrl, '/') . $path;
-            return HookManager::filter('subscribe.url', $finalUrl);
-        }
-        
-        $urlString = (string)admin_setting('subscribe_url', '');
-        $subscribeUrlList = $urlString ? explode(',', $urlString) : [];
-        
-        if (empty($subscribeUrlList)) {
-            return HookManager::filter('subscribe.url', url($path));
-        }
-        
-        $selectedUrl = self::replaceByPattern(Arr::random($subscribeUrlList));
-        $finalUrl = rtrim($selectedUrl, '/') . $path;
-        
-        return HookManager::filter('subscribe.url', $finalUrl);
+        return SubscriptionAddress::forToken($token, $subscribeUrl)->url;
     }
 
     public static function randomPort($range): int {

@@ -2,7 +2,7 @@
 
 namespace App\Protocols;
 
-use App\Utils\Helper;
+use App\Support\SubscriptionAddress;
 use Illuminate\Support\Facades\File;
 use App\Support\AbstractProtocol;
 use App\Models\Server;
@@ -67,12 +67,11 @@ class Surfboard extends AbstractProtocol
         }
 
         $config = subscribe_template('surfboard');
-        // Subscription link
-        $subsURL = Helper::getSubscribeUrl($user['token']);
-        $subsDomain = request()->header('Host');
-
-        $config = str_replace('$subs_link', $subsURL, $config);
-        $config = str_replace('$subs_domain', $subsDomain, $config);
+        if (str_contains($config, '$subs_domain') || str_contains($config, '$subs_link')) {
+            $address = SubscriptionAddress::forToken($user['token']);
+            $config = $address->expandDomains($config);
+            $config = str_replace('$subs_link', $address->updateUrl(['flag' => 'surfboard']), $config);
+        }
         $config = str_replace('$proxies', $proxies, $config);
         $config = str_replace('$proxy_group', rtrim($proxyGroup, ', '), $config);
 

@@ -23,7 +23,7 @@ class SubscribeTemplate extends Model
         'surfboard' => 'default.surfboard.conf',
     ];
 
-    private const CACHE_PREFIX = 'subscribe_template:state:v2.4.8:';
+    private const CACHE_PREFIX = 'subscribe_template:state:v2.4.8-r2:';
 
     public static function state(string $name): array
     {

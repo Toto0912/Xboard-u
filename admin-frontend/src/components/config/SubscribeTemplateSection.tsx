@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
+import { Trans, useTranslation } from 'react-i18next';
 import { Loader2, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { saveConfig, type ConfigMappings } from '@/api/config';
@@ -34,7 +34,8 @@ export function SubscribeTemplateSection({
   meta: ConfigMappings['subscribe_template_meta'];
   initial: ConfigMappings['subscribe_template'];
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const guideUrl = `https://github.com/Toto0912/Xboard-u/blob/main/docs/subscription-templates/${i18n.resolvedLanguage ?? 'zh-CN'}.md`;
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<TemplateKey>('subscribe_template_singbox');
   const [edits, setEdits] = useState<Partial<Record<TemplateKey, { base: string; value: string | null }>>>({});
@@ -62,7 +63,11 @@ export function SubscribeTemplateSection({
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b px-6 py-4">
         <div>
           <CardTitle className="text-base">{t('config.tabs.subscribe_template')}</CardTitle>
-          <CardDescription>{t('config.subscribeTemplateDesc')}</CardDescription>
+          <CardDescription>
+            <Trans i18nKey="config.subscribeTemplateDesc" components={{
+              guide: <a href={guideUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2" />,
+            }} />
+          </CardDescription>
         </div>
         <Button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending || !Object.keys(edits).length}>
           {saveMutation.isPending ? (

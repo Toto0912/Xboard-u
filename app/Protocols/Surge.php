@@ -5,7 +5,7 @@ namespace App\Protocols;
 use App\Models\Server;
 use App\Support\AbstractProtocol;
 use App\Support\SurgeXhttp;
-use App\Utils\Helper;
+use App\Support\SubscriptionAddress;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
@@ -105,16 +105,17 @@ class Surge extends AbstractProtocol
 
         $user = $this->user;
         $appName = admin_setting('app_name', 'XBoard');
-        $subsDomain = request()->getHost();
-        $subsURL = Helper::getSubscribeUrl($user['token'], $subsDomain ? 'https://' . request()->getHttpHost() : null);
-        $subsURL .= (str_contains($subsURL, '?') ? '&' : '?') . 'flag=surge';
+        if (str_contains($config, '$subs_domain') || str_contains($config, '$subs_link')) {
+            $address = SubscriptionAddress::forToken($user['token']);
+            $config = $address->expandDomains($config);
+            $config = str_replace('$subs_link', $address->updateUrl(['flag' => 'surge']), $config);
+        }
         $upload = round($user['u'] / (1024 ** 3), 2);
         $download = round($user['d'] / (1024 ** 3), 2);
         $total = round($user['transfer_enable'] / (1024 ** 3), 2);
         $expiry = $user['expired_at'] === null ? '长期有效' : date('Y-m-d H:i:s', $user['expired_at']);
         $info = 'title=' . self::value($appName . '订阅信息') . ', content=' . self::value("上传流量：{$upload}GB\\n下载流量：{$download}GB\\n剩余流量：" . ($total - $upload - $download) . "GB\\n套餐流量：{$total}GB\\n到期时间：{$expiry}");
         $config = strtr($config, [
-            '$subs_link' => $subsURL, '$subs_domain' => $subsDomain,
             '$proxies' => implode('', $lines), '$subscribe_info' => $info,
             '$proxy_group' => implode(', ', array_map(self::value(...), $names ?: ['DIRECT'])),
         ]);

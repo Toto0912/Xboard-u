@@ -253,7 +253,7 @@
   "config": {
     "subtitle": "管理站点基础参数、安全防护、订阅规则、模板、邮件及通知渠道",
     "templateState": {"default": "使用默认模板", "custom": "使用自定义模板", "fallback_default": "已临时使用默认模板", "reset": "恢复默认", "pending": "保存后将恢复默认模板"},
-    "subscribeTemplateDesc": "清空当前模板并保存，即可恢复该客户端的内置模板。",
+    "subscribeTemplateDesc": "订阅模板可用多种占位符 $ 进行配置，详细说明文档：<guide>订阅模板占位符指南</guide>。",
     "mailTemplatesTitle": "邮件模板管理",
     "mailTemplatesDesc": "自定义验证码、站点通知、到期提醒、流量提醒及邮件登录模板",
     "mailCustomized": "已自定义",

@@ -204,7 +204,6 @@ class ClashMeta extends AbstractProtocol
 
         $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
         $config['proxy-groups'] = ClashProxyGroups::appendNodes($config['proxy-groups'], $proxies);
-        $config = $this->buildRules($config);
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP);
         return response($yaml)
@@ -212,26 +211,6 @@ class ClashMeta extends AbstractProtocol
             ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
             ->header('profile-update-interval', '24')
             ->header('content-disposition', 'attachment;filename*=UTF-8\'\'' . rawurlencode($appName));
-    }
-
-    /**
-     * Build the rules for Clash.
-     */
-    public function buildRules($config)
-    {
-        // Force the current subscription domain to be a direct rule
-        if ($rule = ClashTemplate::subscriptionRule()) {
-            array_unshift($config['rules'], $rule);
-        }
-        // // Force the nodes ip to be a direct rule
-        // collect($this->servers)->pluck('host')->map(function ($host) {
-        //     $host = trim($host);
-        //     return filter_var($host, FILTER_VALIDATE_IP) ? [$host] : Helper::getIpByDomainName($host);
-        // })->flatten()->unique()->each(function ($nodeIP) use (&$config) {
-        //     array_unshift($config['rules'], "IP-CIDR,{$nodeIP}/32,DIRECT,no-resolve");
-        // });
-
-        return $config;
     }
 
     public static function buildShadowsocks($password, $server)
