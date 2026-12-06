@@ -32,6 +32,18 @@ function encodeBase64Utf8(str: string): string {
   }
 }
 
+function getLoonImportUrl(subscribeUrl: string): string {
+  // Preserve the spelling of existing parameters in public and reverse-proxied URLs.
+  const [address, ...fragment] = subscribeUrl.split('#');
+  const queryStart = address.indexOf('?');
+  const path = queryStart < 0 ? address : address.slice(0, queryStart);
+  const query = queryStart < 0 ? '' : address.slice(queryStart + 1);
+  const params = query.split('&').filter((param) => param && !new URLSearchParams(param).has('flag'));
+  params.push('flag=loon');
+  const profileUrl = [path + '?' + params.join('&'), ...fragment].join('#');
+  return 'loon://import?sub=' + encodeURIComponent(profileUrl);
+}
+
 export function OneClickSubscribeDialog({
   open,
   onOpenChange,
@@ -75,7 +87,7 @@ export function OneClickSubscribeDialog({
       name: 'Surfboard',
       href: `surfboard:///install-config?url=${encodedUrl}&name=${encodedTitle}`,
     },
-    { name: 'Loon', href: 'loon://import?sub=' + encodedUrl },
+    { name: 'Loon', href: getLoonImportUrl(subscribeUrl) },
   ];
 
   const handleCopy = async () => {
