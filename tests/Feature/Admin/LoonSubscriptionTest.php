@@ -51,7 +51,9 @@ class LoonSubscriptionTest extends TestCase
         $external = $default."\n[Remote Proxy]\nother = https://other.test/s/".str_repeat('a',32);
         $this->assertNotEmpty(LoonTemplate::compile($external));
         foreach ([
-            str_replace('$proxies','# $proxies',$default),
+            str_replace('$loon_nodes_url', '$subs_link', $default),
+            str_replace('[Proxy]', "[Proxy]\n\$proxies", $default),
+            str_replace('NameRegex, Xboard,', 'NameRegex, Missing,', $default),
             str_replace('select,ALL_Filter','select,absent-member',$default),
             str_replace('FINAL,Available','FINAL,missing',$default),
             $default."\n[Host]\na=1.2.3.4",
@@ -97,7 +99,7 @@ class LoonSubscriptionTest extends TestCase
             ['Loon/970',true,true],['Loon/3.5.0',true,true],['Loon/3.5.0 (969)',true,false],
             ['Loon/1014 CFNetwork/3896 Darwin/27',true,true],['CFNetwork/3896',true,false]
         ] as [$ua,$hy,$reality]) {
-            $r=$this->get('/s/'.$this->user->token.'?flag=loon',['User-Agent'=>$ua])->assertOk();
+            $r=$this->get('/s/'.$this->user->token.'?loon_nodes=1',['User-Agent'=>$ua])->assertOk();
             $body=$r->getContent();
             $this->assertSame($hy,str_contains($body,'hy-two=Hysteria2'),$ua);
             $this->assertSame($reality,str_contains($body,'reality-T=trojan'),$ua);
@@ -113,11 +115,57 @@ class LoonSubscriptionTest extends TestCase
         }
         $this->user->update(['expired_at'=>time()+3600]);
         $r=$this->get('/api/v1/client/subscribe?token='.$this->user->token.'&types=naive',['User-Agent'=>'Loon/1014'])->assertOk();
-        $this->assertStringContainsString('Available = select,REJECT', $r->getContent());
+        $this->assertStringContainsString('Available = select,ALL_Filter', $r->getContent());
+        $this->assertSame('', $this->get('/api/v1/client/subscribe?token='.$this->user->token.'&types=naive&loon_nodes=1')->assertOk()->getContent());
         $this->assertStringNotContainsString('node.example,443', $r->getContent());
         $this->assertStringContainsString('expire='.$this->user->expired_at,$r->headers->get('Subscription-Userinfo'));
         $this->user->update(['expired_at'=>time()-1]);
         $this->get('/s/'.$this->user->token,['User-Agent'=>'Loon/1014'])->assertForbidden();
+        $this->get('/s/'.$this->user->token.'?loon_nodes=1')->assertForbidden();
+    }
+
+    public function test_full_profile_points_to_a_refreshable_per_user_source(): void
+    {
+        $base = 'http://panel.test:8123/api/v1/client/subscribe';
+        $url = $base.'?token='.$this->user->token.'&filter=Hong%20Kong&flag=loon';
+        $profile = $this->get($url)->assertOk()->getContent();
+        $this->assertSame(1, preg_match('/^Xboard = ([^,\r\n]+),enabled=true$/m', $profile, $match));
+        $source = $match[1];
+        $this->assertStringStartsWith($base.'?', $source);
+        parse_str(parse_url($source, PHP_URL_QUERY), $query);
+        $this->assertSame($this->user->token, $query['token']);
+        $this->assertSame('Hong Kong', $query['filter']);
+        $this->assertSame('1', $query['loon_nodes']);
+        $this->assertStringContainsString('HK_Filter = NameRegex, Xboard,', $profile);
+        $this->assertSame('', $this->get($source)->assertOk()->getContent());
+
+        $this->node('Hong Kong A','shadowsocks',['cipher'=>'aes-128-gcm']);
+        $this->node('Tokyo B','shadowsocks',['cipher'=>'aes-128-gcm']);
+        $body = $this->get($source)->assertOk()->getContent();
+        $this->assertStringContainsString('Hong Kong A=Shadowsocks', $body);
+        $this->assertStringNotContainsString('Tokyo B', $body);
+        $this->assertStringNotContainsString('[Remote Proxy]', $body);
+        $this->assertStringNotContainsString('[General]', $body);
+        $this->assertSame($profile, $this->get($url)->assertOk()->getContent());
+        Server::where('name', 'Hong Kong A')->firstOrFail()->delete();
+        $this->assertSame('', $this->get($source)->assertOk()->getContent());
+        $this->assertSame($profile, $this->get($url)->assertOk()->getContent());
+
+        $other = User::create(['uuid'=>'dcc2d877-c9b9-4acb-bff9-5e2caa33e857','token'=>str_repeat('c',32),
+            'email'=>'second@example.test','password'=>'unused','group_id'=>2,'transfer_enable'=>10000,'expired_at'=>null]);
+        $otherUrl = '/s/'.$other->token;
+        $otherProfile = $this->get($otherUrl,['User-Agent'=>'Loon/1014'])->assertOk()->getContent();
+        $this->assertStringContainsString($otherUrl.'?loon_nodes=1', $otherProfile);
+        $this->assertStringNotContainsString($this->user->token, $otherProfile);
+        $this->assertSame('', $this->get($otherUrl.'?loon_nodes=1')->assertOk()->getContent());
+        $this->get('/s/'.str_repeat('d',32).'?loon_nodes=1')->assertForbidden();
+    }
+
+    public function test_existing_inline_template_keeps_its_nodes(): void
+    {
+        SubscribeTemplate::setContent('loon', "[General]\n[Proxy]\n\$proxies\n[Proxy Group]\nAll = select,\$proxy_group\n[Rule]\nFINAL,All\n");
+        $this->node('inline-A', 'shadowsocks', ['cipher'=>'aes-128-gcm']);
+        $this->assertStringContainsString('inline-A=Shadowsocks', $this->get('/s/'.$this->user->token.'?flag=loon')->assertOk()->getContent());
     }
 
     public function test_empty_dynamic_groups_still_reference_valid_policies(): void

@@ -185,6 +185,8 @@ export function getTemplateDiagnostics(
   if (kind === 'loon') {
     let section = '';
     let proxies = false, members = false;
+    let panelSource: string | undefined;
+    const scopedFilters = new Map<string, string>();
     const filters = new Set<string>();
     const references = new Set<string>();
     for (const raw of content.split(/\r?\n/)) {
@@ -192,6 +194,10 @@ export function getTemplateDiagnostics(
       if (!line || line.startsWith('#')) continue;
       if (/^\[.*\]$/.test(line)) section = line.slice(1,-1).toLowerCase().trim();
       if (section === 'proxy' && line === '$proxies') proxies = true;
+      const remote = section === 'remote proxy' && line.match(/^([^=]+)=\s*\$loon_nodes_url\s*(?:,|$)/);
+      if (remote) panelSource = remote[1].trim().toLowerCase();
+      const scoped = section === 'remote filter' && line.match(/^([^=]+)=\s*NameRegex\s*,\s*([^,=]+),\s*FilterKey\s*=\s*\S/i);
+      if (scoped) scopedFilters.set(scoped[1].trim().toLowerCase(), scoped[2].trim().toLowerCase());
       const filter = section === 'remote filter' && line.match(/^([^=]+)=\s*NameRegex\s*,\s*FilterKey\s*=\s*\S/i);
       if (filter) filters.add(filter[1].trim().toLowerCase());
       if (section === 'proxy group' && line.includes('=')) {
@@ -199,8 +205,11 @@ export function getTemplateDiagnostics(
       }
       if (section === 'proxy group' && /,\s*\$proxy_group\s*(?:,|$)/.test(line)) members = true;
     }
-    if (!proxies || (!members && ![...references].some(name => filters.has(name)))) diagnostics.push({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2,
-      message: 'Expected [Proxy] $proxies and a group using $proxy_group or a local node filter' });
+    const valid = panelSource
+      ? !proxies && !members && [...references].some(name => name === panelSource || scopedFilters.get(name) === panelSource)
+      : proxies && (members || [...references].some(name => filters.has(name)));
+    if (!valid) diagnostics.push({ startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 2,
+      message: 'Reference the panel subscription (or its filter) in a group, or use inline $proxies with a dynamic group' });
     return diagnostics;
   }
   const missingPlaceholders = ['$proxies', '$proxy_group'].filter(

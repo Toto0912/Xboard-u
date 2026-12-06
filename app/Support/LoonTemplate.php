@@ -8,7 +8,7 @@ use InvalidArgumentException;
 
 final class LoonTemplate
 {
-    public const CACHE_KEY = 'subscribe_template:loon:v2.4.8:2';
+    public const CACHE_KEY = 'subscribe_template:loon:remote-nodes:v1';
     private const BUILTINS = ['DIRECT', 'REJECT', 'REJECT-DROP', 'REJECT-IMG', 'REJECT-DICT', 'REJECT-ARRAY'];
 
     public static function state(): array
@@ -36,7 +36,8 @@ final class LoonTemplate
         $lines = preg_split('/\r\n|\n|\r/', $text);
         $names = array_fill_keys(self::BUILTINS, true);
         $sections = $groups = $refs = $localFilters = $groupMembers = $filterGroups = [];
-        $proxyLine = $finalLine = null;
+        $proxyLine = $remoteLine = $panelSource = $finalLine = null;
+        $scopedFilters = [];
         $dynamic = $hasStaticSource = false;
         $section = '';
         $error = static function (int $i, string $why): never {
@@ -66,12 +67,19 @@ final class LoonTemplate
                 if ($name === '' || $value === '' || isset($names[strtoupper($name)])) $error($i, 'Empty or duplicate name: '.$name);
                 $names[strtoupper($name)] = true;
                 if (in_array($section, ['proxy', 'remote proxy'], true)) $hasStaticSource = true;
-                if ($section === 'remote proxy' && self::isPanelSubscription($value)) {
+                if ($section === 'remote proxy' && trim(explode(',', $value, 2)[0]) === '$loon_nodes_url') {
+                    if ($remoteLine !== null) $error($i, 'Duplicate panel node subscription');
+                    $remoteLine = $i;
+                    $panelSource = strtoupper($name);
+                } elseif ($section === 'remote proxy' && self::isPanelSubscription($value)) {
                     $error($i, 'Do not embed the panel subscription in [Remote Proxy]');
                 }
                 // Without a named subscription, a NameRegex filter selects local nodes.
                 if ($section === 'remote filter' && preg_match('/^NameRegex\s*,\s*FilterKey\s*=\s*\S/i', $value)) {
                     $localFilters[strtoupper($name)] = true;
+                }
+                if ($section === 'remote filter' && preg_match('/^NameRegex\s*,\s*([^,=]+?)\s*,\s*FilterKey\s*=\s*\S/i', $value, $match)) {
+                    $scopedFilters[strtoupper($name)] = strtoupper(trim($match[1]));
                 }
                 if ($section !== 'proxy group') continue;
                 $parts = array_map('trim', str_getcsv($value, ',', '"', ''));
@@ -101,8 +109,16 @@ final class LoonTemplate
         foreach (['general', 'proxy', 'proxy group', 'rule'] as $required) {
             if (!isset($sections[$required])) throw new InvalidArgumentException("Loon · missing [$required]");
         }
-        if ($proxyLine === null) $error($sections['proxy'], 'Missing active $proxies in [Proxy]');
-        if (!$dynamic && !array_intersect_key($groupMembers, $localFilters)) {
+        if ($remoteLine !== null) {
+            if ($proxyLine !== null || $dynamic) $error($remoteLine, 'Do not mix remote and inline panel nodes');
+            $panelMembers = array_keys($scopedFilters, $panelSource, true);
+            $panelMembers[] = $panelSource;
+            if (!array_intersect(array_keys($groupMembers), $panelMembers)) {
+                $error($sections['proxy group'], 'Reference the panel subscription or its named filter');
+            }
+        } elseif ($proxyLine === null) {
+            $error($sections['proxy'], 'Expected $proxies or a $loon_nodes_url remote subscription');
+        } elseif (!$dynamic && !array_intersect_key($groupMembers, $localFilters)) {
             $error($sections['proxy group'], 'Expected $proxy_group or a local node filter in [Proxy Group]');
         }
         if ($finalLine === null) $error($sections['rule'], 'Missing FINAL in [Rule]');
@@ -118,7 +134,7 @@ final class LoonTemplate
                 }
             }
         }
-        return compact('lines','names','groups','proxyLine','emptyGroups');
+        return compact('lines','names','groups','proxyLine','remoteLine','emptyGroups');
     }
 
     private static function isPanelSubscription(string $value): bool
@@ -142,11 +158,15 @@ final class LoonTemplate
         return in_array(strtolower($host), $hosts, true);
     }
 
-    public static function render(array $template, array $nodes, string $host): string
+    public static function render(array $template, array $nodes, string $host, ?string $nodesUrl = null): string
     {
         $lines = $template['lines'];
         foreach ($lines as $i => $line) {
-            if ($i === $template['proxyLine']) {
+            if ($i === $template['remoteLine']) {
+                if ($nodesUrl === null) throw new InvalidArgumentException('Missing node subscription URL');
+                // Expand the URL only as the source of this subscription entry.
+                $lines[$i] = preg_replace_callback('/(=\s*)\$loon_nodes_url/', static fn ($m) => $m[1].$nodesUrl, $line, 1);
+            } elseif ($i === $template['proxyLine']) {
                 $lines[$i] = implode("\n", array_values($nodes));
             } elseif (!$nodes && isset($template['emptyGroups'][$i])) {
                 $lines[$i] = $template['emptyGroups'][$i];

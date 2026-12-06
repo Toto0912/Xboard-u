@@ -49,7 +49,28 @@ class Loon extends AbstractProtocol
     public function handle()
     {
         $template = LoonTemplate::state()['template'];
-        $used = $template['names'];
+        if (request()->query('loon_nodes') === '1') {
+            $nodes = $this->nodeLines($template['names']);
+            $body = $nodes ? implode("\n", $nodes)."\n" : '';
+        } else {
+            $nodes = $template['proxyLine'] === null ? [] : $this->nodeLines($template['names']);
+            $nodesUrl = $template['remoteLine'] === null ? null : request()->fullUrlWithQuery(['loon_nodes' => '1']);
+            $body = LoonTemplate::render($template, $nodes, request()->getHost(), $nodesUrl);
+        }
+        $user = $this->user;
+        $usage = "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}";
+        if (isset($user['expired_at'])) $usage .= '; expire='.(int) $user['expired_at'];
+        $response = response($body, 200, [
+            'Content-Type' => 'text/plain; charset=utf-8',
+            'Cache-Control' => 'private, no-store',
+            'Subscription-Userinfo' => $usage,
+        ]);
+        $response->setVary('User-Agent', false);
+        return $response;
+    }
+
+    private function nodeLines(array $used): array
+    {
         $nodes = [];
         foreach ($this->servers as $item) {
             $base = trim(preg_replace('/[\p{Cc},="\[\]#;]/u', ' ', $item['name']) ?? '');
@@ -74,16 +95,7 @@ class Loon extends AbstractProtocol
             $used[strtoupper($name)] = true;
             $nodes[$name] = $line;
         }
-        $user = $this->user;
-        $usage = "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}";
-        if (isset($user['expired_at'])) $usage .= '; expire='.(int) $user['expired_at'];
-        $response = response(LoonTemplate::render($template, $nodes, request()->getHost()), 200, [
-            'Content-Type' => 'text/plain; charset=utf-8',
-            'Cache-Control' => 'private, no-store',
-            'Subscription-Userinfo' => $usage,
-        ]);
-        $response->setVary('User-Agent', false);
-        return $response;
+        return $nodes;
     }
 
     public static function buildShadowsocks($password, $server)

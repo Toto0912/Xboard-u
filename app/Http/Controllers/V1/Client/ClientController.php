@@ -150,6 +150,10 @@ class ClientController extends Controller
     {
         $flag = strtolower($request->input('flag') ?? $request->header('User-Agent', ''));
 
+        if ($request->query('loon_nodes') === '1') {
+            $flag = 'loon';
+        }
+
         $clientName = null;
         $clientVersion = null;
 

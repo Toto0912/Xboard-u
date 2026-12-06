@@ -66,11 +66,14 @@ class SubscriptionTemplateResetTest extends TestCase
         $default = file_get_contents(resource_path('rules/'.$file));
         SubscribeTemplate::flushCache($name);
         $original = $download();
-        $this->assertStringContainsString('HK-template-node', $original);
         if ($name === 'loon') {
             $general = explode('[Proxy]', str_replace("\r\n", "\n", $default), 2)[0];
             $this->assertStringStartsWith($general, $original);
             $this->assertStringContainsString('select,ALL_Filter', $original);
+            $this->assertStringContainsString('loon_nodes=1', $original);
+            $this->assertStringNotContainsString('HK-template-node', $original);
+        } else {
+            $this->assertStringContainsString('HK-template-node', $original);
         }
         $custom = match ($name) {
             'singbox' => str_replace('"level": "warn"', '"level": "debug"', $default),
