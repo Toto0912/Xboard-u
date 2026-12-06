@@ -68,7 +68,7 @@ class Surfboard extends AbstractProtocol
 
         $config = subscribe_template('surfboard');
         if (str_contains($config, '$subs_domain') || str_contains($config, '$subs_link')) {
-            $address = SubscriptionAddress::forToken($user['token']);
+            $address = SubscriptionAddress::forCurrentResponse($user['token']);
             $config = $address->expandDomains($config);
             $config = str_replace('$subs_link', $address->updateUrl(['flag' => 'surfboard']), $config);
         }

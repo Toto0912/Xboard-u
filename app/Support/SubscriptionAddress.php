@@ -17,24 +17,29 @@ final class SubscriptionAddress
 
     public static function forToken(string $token, ?string $override = null, bool $legacy = false): self
     {
-        $request = request();
+        return self::generate($token, Helper::subscriptionOrigins(), $override, $legacy);
+    }
+
+    public static function forCurrentResponse(string $token): self
+    {
         $origins = Helper::subscriptionOrigins();
+        $legacy = !$origins && request()->routeIs('client.subscribe.legacy');
+        return self::generate($token, $origins, null, $legacy);
+    }
+
+    private static function generate(string $token, array $origins, ?string $override, bool $legacy): self
+    {
+        $request = request();
         $site = trim((string) admin_setting('app_url', ''));
         $base = $override ?: ($origins ? Helper::replaceByPattern(Arr::random($origins)) : $site);
         $browserFallback = $base === '';
         if ($browserFallback) {
-            $prefix = $request->getBaseUrl();
-            // Honor the subscription mount without changing URL generation for other routes.
-            if ($request->isFromTrustedProxy() && !($request::getTrustedHeaderSet() & $request::HEADER_X_FORWARDED_PREFIX)) {
-                $forwarded = $request->headers->get('X-Forwarded-Prefix', '');
-                if (str_starts_with($forwarded, '/') && !str_contains($forwarded, ',')) {
-                    $prefix = rtrim($forwarded, '/').$prefix;
-                }
-            }
-            if (!str_starts_with($prefix, '/') || preg_match('~[?#\\\\\x00-\x1f]|^//~', $prefix)) {
-                $prefix = '';
-            }
-            $base = $request->getSchemeAndHttpHost().$prefix;
+            // A trusted proxy supplies the entire public mount, including "/" for the root.
+            $forwarded = $request->isFromTrustedProxy() ? $request->headers->all('x-forwarded-prefix') : [];
+            $prefix = $forwarded ? implode(',', $forwarded) : $request->getBaseUrl();
+            $decoded = rawurldecode($prefix);
+            $valid = str_starts_with($prefix, '/') && !preg_match('~[?#,\\\\\x00-\x1f\x7f]|//|(?:^|/)\.{1,2}(?:/|$)~', $decoded);
+            $base = $request->getSchemeAndHttpHost().($valid ? rtrim($prefix, '/') : '');
         }
         $route = app('router')->getRoutes()->getByName($legacy ? 'client.subscribe.legacy' : 'client.subscribe');
         $path = '/'.str_replace('{token}', rawurlencode($token), ltrim($route->uri(), '/'));
@@ -60,11 +65,8 @@ final class SubscriptionAddress
         $hosts = array_map(static fn ($host) => strtolower(trim($host, '[]')), $hosts);
         $hosts = array_filter($hosts, static fn ($host) => filter_var($host, FILTER_VALIDATE_IP)
             || filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME));
-        // A trusted server mount is root-relative. Otherwise let the theme resolve
-        // the route against the directory where its hash-router shell is deployed.
-        $browserPath = $browserFallback && $url === $generated
-            ? ($prefix === '' ? '.'.$path : rtrim($prefix, '/').$path)
-            : null;
+        // Only the browser knows the public mount when the proxy rewrites the upstream path.
+        $browserPath = $browserFallback && $url === $generated ? '.'.$path : null;
         return new self($url, array_values(array_unique($hosts)), $browserPath);
     }
 

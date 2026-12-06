@@ -6,7 +6,6 @@ use App\Support\AbstractProtocol;
 use App\Models\Server;
 use App\Support\LoonTemplate;
 use App\Support\SubscriptionAddress;
-use App\Utils\Helper;
 
 class Loon extends AbstractProtocol
 {
@@ -58,7 +57,7 @@ class Loon extends AbstractProtocol
             $nodes = $template['proxyLine'] === null ? [] : $this->nodeLines($template['names']);
             $remote = $template['remoteLine'] !== null;
             $address = $remote || str_contains(implode("\n", $template['lines']), '$subs_domain')
-                ? SubscriptionAddress::forToken($this->user['token'], legacy: request()->routeIs('client.subscribe.legacy') && !Helper::subscriptionOrigins())
+                ? SubscriptionAddress::forCurrentResponse($this->user['token'])
                 : null;
             $nodesUrl = $remote ? $address->updateUrl(['loon_nodes' => '1']) : null;
             $body = LoonTemplate::render($template, $nodes, $address?->hosts ?? [], $nodesUrl);

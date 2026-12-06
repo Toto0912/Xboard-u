@@ -207,6 +207,71 @@ class PublicSubscriptionAddressTest extends TestCase
         }
     }
 
+    public function test_managed_profiles_and_loon_source_keep_the_legacy_route_unless_a_subscription_origin_is_set(): void
+    {
+        $token = basename($this->path);
+        $legacy = '/api/v1/client/subscribe';
+        $calls = 0;
+        HookManager::registerFilter('subscribe.url', function ($url) use (&$calls) {
+            ++$calls;
+            return $url;
+        });
+        foreach ([
+            [' , ', '', 'http://visit.test:7443'.$legacy, true],
+            ['', 'https://site.test:9443/site', 'https://site.test:9443/site'.$legacy, true],
+            ['https://sub.test:8443/edge', 'https://site.test', 'https://sub.test:8443/edge'.$this->path, false],
+        ] as [$origin, $site, $target, $queryToken]) {
+            admin_setting(['subscribe_url' => $origin, 'app_url' => $site]);
+            foreach (['surge', 'surfboard', 'loon'] as $format) {
+                $before = $calls;
+                $profile = $this->get("http://visit.test:7443$legacy?token=$token&flag=$format")->assertOk()->getContent();
+                $this->assertSame($before + 1, $calls);
+                $pattern = $format === 'loon' ? '/^Xboard = ([^,\r\n]+)/m' : '/^#!MANAGED-CONFIG (\S+)/m';
+                $this->assertSame(1, preg_match($pattern, $profile, $match));
+                [$endpoint, $query] = explode('?', $match[1], 2);
+                $this->assertSame($target, $endpoint);
+                $this->assertSame($queryToken ? 1 : 0, substr_count($query, 'token='));
+                parse_str($query, $params);
+                $expected = $format === 'loon' ? ['loon_nodes' => '1'] : ['flag' => $format];
+                $this->assertEquals($queryToken ? ['token' => $token] + $expected : $expected, $params);
+            }
+        }
+    }
+
+    public function test_browser_path_is_relative_and_a_trusted_public_prefix_replaces_the_real_mount(): void
+    {
+        admin_setting(['subscribe_url' => '', 'app_url' => '']);
+        $original = request();
+        $proxies = $original::getTrustedProxies();
+        $headers = $original::getTrustedHeaderSet();
+        try {
+            foreach ([0, $original::HEADER_X_FORWARDED_PREFIX] as $mask) {
+                $original::setTrustedProxies(['10.0.0.1'], $mask);
+                foreach ([
+                    [null, '10.0.0.1', '/internal'],
+                    ['/edge/tenant/', '10.0.0.1', '/edge/tenant'],
+                    ['/', '10.0.0.1', ''],
+                    ['/portal', '192.0.2.1', '/internal'],
+                    ['//foreign.test', '10.0.0.1', ''],
+                    ['/first,/second', '10.0.0.1', ''],
+                ] as [$prefix, $peer, $mount]) {
+                    $request = \Illuminate\Http\Request::create('https://visit.test/internal'.$this->path, 'GET', [], [], [], [
+                        'SCRIPT_NAME' => '/internal/index.php', 'SCRIPT_FILENAME' => '/www/public/index.php',
+                        'PHP_SELF' => '/internal/index.php', 'REMOTE_ADDR' => $peer,
+                    ]);
+                    if ($prefix !== null) $request->headers->set('x-forwarded-prefix', $prefix);
+                    $this->app->instance('request', $request);
+                    $address = \App\Support\SubscriptionAddress::forToken(basename($this->path));
+                    $this->assertSame('https://visit.test'.$mount.$this->path, $address->url);
+                    $this->assertSame('.'.$this->path, $address->browserPath);
+                }
+            }
+        } finally {
+            $original::setTrustedProxies($proxies, $headers);
+            $this->app->instance('request', $original);
+        }
+    }
+
     public function test_templates_without_address_variables_make_no_address_hook_calls(): void
     {
         $calls = 0;

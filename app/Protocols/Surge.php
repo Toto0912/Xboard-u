@@ -106,7 +106,7 @@ class Surge extends AbstractProtocol
         $user = $this->user;
         $appName = admin_setting('app_name', 'XBoard');
         if (str_contains($config, '$subs_domain') || str_contains($config, '$subs_link')) {
-            $address = SubscriptionAddress::forToken($user['token']);
+            $address = SubscriptionAddress::forCurrentResponse($user['token']);
             $config = $address->expandDomains($config);
             $config = str_replace('$subs_link', $address->updateUrl(['flag' => 'surge']), $config);
         }
