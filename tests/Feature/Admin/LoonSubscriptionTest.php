@@ -161,6 +161,32 @@ class LoonSubscriptionTest extends TestCase
         $this->get('/s/'.str_repeat('d',32).'?loon_nodes=1')->assertForbidden();
     }
 
+    public function test_reverse_proxy_renders_public_node_url_and_direct_rule(): void
+    {
+        admin_setting(['subscribe_url' => 'https://subscriptions.example.test:8443/edge']);
+        $this->node('Hong Kong A', 'shadowsocks', ['cipher'=>'aes-128-gcm']);
+        $this->node('Tokyo B', 'shadowsocks', ['cipher'=>'aes-128-gcm']);
+        $origin = 'http://backend.test:8080';
+        $token = $this->user->token;
+        foreach (["/s/$token?", "/api/v1/client/subscribe?token=$token&"] as $endpoint) {
+            $profile = $this->get($origin.$endpoint.'types=shadowsocks&filter=Hong%20Kong&flag=loon')->assertOk()->getContent();
+            $this->assertSame(1, preg_match('/^Xboard = ([^,\r\n]+),enabled=true$/m', $profile, $match));
+            $this->assertSame("https://subscriptions.example.test:8443/edge/s/$token", explode('?', $match[1])[0]);
+            parse_str(parse_url($match[1], PHP_URL_QUERY), $query);
+            $this->assertSame('1', $query['loon_nodes']);
+            $this->assertSame('Hong Kong', $query['filter']);
+            $this->assertSame('shadowsocks', $query['types']);
+            $this->assertArrayNotHasKey('token', $query);
+            $this->assertStringContainsString('DOMAIN,subscriptions.example.test,DIRECT', $profile);
+            $this->assertStringNotContainsString('backend.test', $profile);
+            // The reverse proxy removes its public /edge prefix and substitutes its upstream Host.
+            $nodes = $this->get($origin.substr(parse_url($match[1], PHP_URL_PATH), strlen('/edge')).'?'.parse_url($match[1], PHP_URL_QUERY))
+                ->assertOk()->getContent();
+            $this->assertStringContainsString('Hong Kong A=Shadowsocks', $nodes);
+            $this->assertStringNotContainsString('Tokyo B', $nodes);
+        }
+    }
+
     public function test_existing_inline_template_keeps_its_nodes(): void
     {
         SubscribeTemplate::setContent('loon', "[General]\n[Proxy]\n\$proxies\n[Proxy Group]\nAll = select,\$proxy_group\n[Rule]\nFINAL,All\n");
