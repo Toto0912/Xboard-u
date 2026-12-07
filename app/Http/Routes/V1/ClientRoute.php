@@ -11,13 +11,19 @@ class ClientRoute
     {
         $router->group([
             'prefix' => 'client',
-            'middleware' => 'client'
         ], function ($router) {
             // Client
-            $router->get('/subscribe', [ClientController::class, 'subscribe'])->name('client.subscribe.legacy');
-            // App
-            $router->get('/app/getConfig', [AppController::class, 'getConfig']);
-            $router->get('/app/getVersion', [AppController::class, 'getVersion']);
+            $router->get('/subscribe', [ClientController::class, 'subscribe'])
+                ->middleware(['subscription.headers', 'client'])
+                ->name('client.subscribe.legacy');
+
+            $router->group([
+                'middleware' => 'client',
+            ], function ($router) {
+                // App
+                $router->get('/app/getConfig', [AppController::class, 'getConfig']);
+                $router->get('/app/getVersion', [AppController::class, 'getVersion']);
+            });
         });
     }
 }

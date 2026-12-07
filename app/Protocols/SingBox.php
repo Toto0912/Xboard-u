@@ -5,6 +5,7 @@ use App\Utils\Helper;
 use Illuminate\Support\Arr;
 use App\Support\AbstractProtocol;
 use App\Support\NaiveSubscription;
+use App\Support\SubscriptionHeaders;
 use App\Models\Server;
 use Log;
 
@@ -119,7 +120,7 @@ class SingBox extends AbstractProtocol
         return response()
             ->json($this->config)
             ->header('profile-title', 'base64:' . base64_encode($appName))
-            ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user))
             ->header('profile-update-interval', '24');
     }
 

@@ -150,13 +150,22 @@ class Helper
         }
     }
 
+    public static function isValidPublicOrigin(string $origin): bool
+    {
+        $origin = trim($origin);
+        if ($origin === '' || preg_match('/[\s\x00-\x1f\x7f]/', $origin) === 1) {
+            return false;
+        }
+        $parts = parse_url($origin);
+        return is_array($parts)
+            && !empty($parts['host'])
+            && in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true);
+    }
+
     public static function subscriptionOrigins(): array
     {
         $origins = explode(',', (string) admin_setting('subscribe_url', ''));
-        return array_values(array_filter(array_map('trim', $origins), static function ($origin) {
-            $parts = parse_url($origin);
-            return !empty($parts['host']) && in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true);
-        }));
+        return array_values(array_filter(array_map('trim', $origins), self::isValidPublicOrigin(...)));
     }
 
     public static function getSubscribeUrl(string $token, $subscribeUrl = null)

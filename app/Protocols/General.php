@@ -7,6 +7,7 @@ use App\Utils\Helper;
 use Illuminate\Support\Arr;
 use App\Support\AbstractProtocol;
 use App\Support\NaiveSubscription;
+use App\Support\SubscriptionHeaders;
 
 class General extends AbstractProtocol
 {
@@ -53,7 +54,7 @@ class General extends AbstractProtocol
         }
         return response(base64_encode($uri))
             ->header('content-type', 'text/plain')
-            ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}");
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user));
     }
 
     private function buildNaive(array $server): string

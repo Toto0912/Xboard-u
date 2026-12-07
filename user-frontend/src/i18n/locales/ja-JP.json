@@ -125,7 +125,12 @@
     "copySubUrl": "購読URLをコピー",
     "scanQrCode": "QRコードをスキャン",
     "qrModalDesc": "対応クライアントで下のQRコードをスキャンしてください",
-    "loonProfile": "Loon にはノード、ポリシーグループ、ルールを含む設定が読み込まれます。",
+    "loonProfile": "「Loon にインポート」から完全な設定またはノードのみのインポートを選択できます。",
+    "loonImportTitle": "Loon にインポート",
+    "loonImportDesc": "インポート方法を選択してください",
+    "loonImportProfile": "完全な設定をインポート",
+    "loonImportNodes": "ノードのみインポート",
+    "loonImportNotice": "完全な設定をインポートすると、ルールセット、MitM、プラグインなどすべての設定が上書きされます。カスタム設定を残したい場合は「ノードのみインポート」を選択してください。初めて Loon を使用する場合は完全な設定のインポートをおすすめします。",
     "importTo": "{{client}} にインポート",
     "viewDocsBtn": "使い方がわからない場合はドキュメントを見る"
   },

@@ -125,7 +125,12 @@
     "copySubUrl": "复制订阅地址",
     "scanQrCode": "扫描二维码订阅",
     "qrModalDesc": "使用支持扫码的客户端扫描下方二维码导入订阅",
-    "loonProfile": "Loon 将导入完整配置，包含节点、策略组和规则。",
+    "loonProfile": "点击「导入到 Loon」后，可选择导入完整配置或仅导入节点。",
+    "loonImportTitle": "导入到 Loon",
+    "loonImportDesc": "请选择导入方式",
+    "loonImportProfile": "导入完整配置",
+    "loonImportNodes": "仅导入节点",
+    "loonImportNotice": "导入完整配置会完全覆盖所有配置项（包括 规则集，Mitm，插件等），若想保留自定义配置项，请选择仅导入节点。首次使用 Loon 建议导入完整配置",
     "importTo": "导入到 {{client}}",
     "viewDocsBtn": "不会使用？查看使用教程"
   },

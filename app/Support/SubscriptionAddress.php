@@ -30,8 +30,13 @@ final class SubscriptionAddress
     private static function generate(string $token, array $origins, ?string $override, bool $legacy): self
     {
         $request = request();
+        $override = trim((string) $override);
         $site = trim((string) admin_setting('app_url', ''));
-        $base = $override ?: ($origins ? Helper::replaceByPattern(Arr::random($origins)) : $site);
+        $base = ($override !== '' && Helper::isValidPublicOrigin($override))
+            ? $override
+            : ($origins
+                ? Helper::replaceByPattern(Arr::random($origins))
+                : (Helper::isValidPublicOrigin($site) ? $site : ''));
         $browserFallback = $base === '';
         if ($browserFallback) {
             // A trusted proxy supplies the entire public mount, including "/" for the root.
@@ -62,12 +67,37 @@ final class SubscriptionAddress
                 $hosts[] = $host;
             }
         }
-        $hosts = array_map(static fn ($host) => strtolower(trim($host, '[]')), $hosts);
-        $hosts = array_filter($hosts, static fn ($host) => filter_var($host, FILTER_VALIDATE_IP)
-            || filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME));
+        $normalizedHosts = [];
+        foreach ($hosts as $host) {
+            $normalized = self::normalizeRuleHost((string) $host);
+            if ($normalized !== null) {
+                $normalizedHosts[] = $normalized;
+            }
+        }
         // Only the browser knows the public mount when the proxy rewrites the upstream path.
         $browserPath = $browserFallback && $url === $generated ? '.'.$path : null;
-        return new self($url, array_values(array_unique($hosts)), $browserPath);
+        return new self($url, array_values(array_unique($normalizedHosts)), $browserPath);
+    }
+
+    private static function normalizeRuleHost(string $host): ?string
+    {
+        $host = trim($host);
+        if ($host === '') {
+            return null;
+        }
+        $unwrapped = trim($host, '[]');
+        if (filter_var($unwrapped, FILTER_VALIDATE_IP)) {
+            return strtolower($unwrapped);
+        }
+        if (function_exists('idn_to_ascii')) {
+            $ascii = idn_to_ascii($host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46);
+            if ($ascii === false || $ascii === '') {
+                return null;
+            }
+            $host = $ascii;
+        }
+        $host = strtolower($host);
+        return filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) ? $host : null;
     }
 
     private static function matchesDynamicHost(string $pattern, string $host): bool
@@ -132,22 +162,35 @@ final class SubscriptionAddress
         return $path.($pairs ? '?'.implode('&', $pairs) : '').($fragment === null ? '' : '#'.$fragment);
     }
 
-    private static function directRule(string $host): string
+    private static function appendNoResolve(string $suffix): string
+    {
+        $options = array_filter(
+            array_map('trim', explode(',', ltrim($suffix, ','))),
+            static fn (string $option): bool => $option !== '',
+        );
+        foreach ($options as $option) {
+            if (strcasecmp($option, 'no-resolve') === 0) {
+                return $suffix;
+            }
+        }
+        return $suffix . ',no-resolve';
+    }
+
+    private static function directRule(string $host, string $suffix = ''): string
     {
         $ip = trim($host, '[]');
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            return "IP-CIDR6,$ip/128,DIRECT";
+            return "IP-CIDR6,$ip/128,DIRECT" . self::appendNoResolve($suffix);
         }
         if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-            return "IP-CIDR,$ip/32,DIRECT";
+            return "IP-CIDR,$ip/32,DIRECT" . self::appendNoResolve($suffix);
         }
-        return "DOMAIN,$host,DIRECT";
+        return "DOMAIN,$host,DIRECT" . $suffix;
     }
 
     /** Keep original line indexes for compiled Loon templates. */
     public static function expandDomainLines(array $lines, array $hosts, string $newline = "\n"): array
     {
-        $rules = array_map(self::directRule(...), $hosts);
         $inRules = false;
         foreach ($lines as $index => $line) {
             $trimmed = trim($line);
@@ -155,7 +198,11 @@ final class SubscriptionAddress
                 $inRules = strcasecmp($trimmed, '[Rule]') === 0;
             }
             if ($inRules && preg_match('/^DOMAIN\s*,\s*\$subs_domain\s*,\s*DIRECT\s*(,.*)?$/iD', $trimmed, $match)) {
-                $lines[$index] = implode($newline, array_map(static fn ($rule) => $rule.($match[1] ?? ''), $rules));
+                $suffix = $match[1] ?? '';
+                $lines[$index] = implode($newline, array_map(
+                    static fn (string $host): string => self::directRule($host, $suffix),
+                    $hosts,
+                ));
             } else {
                 $lines[$index] = str_replace('$subs_domain', $hosts[0] ?? '', $line);
             }

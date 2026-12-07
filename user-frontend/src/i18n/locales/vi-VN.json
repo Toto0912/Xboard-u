@@ -125,7 +125,12 @@
     "copySubUrl": "Sao chép liên kết",
     "scanQrCode": "Quét mã QR",
     "qrModalDesc": "Quét mã QR bên dưới bằng ứng dụng tương thích",
-    "loonProfile": "Loon nhập cấu hình đầy đủ gồm nút, nhóm chính sách và quy tắc.",
+    "loonProfile": "Chọn Nhập vào Loon để chọn nhập toàn bộ cấu hình hoặc chỉ nhập nút.",
+    "loonImportTitle": "Nhập vào Loon",
+    "loonImportDesc": "Chọn phương thức nhập",
+    "loonImportProfile": "Nhập toàn bộ cấu hình",
+    "loonImportNodes": "Chỉ nhập nút",
+    "loonImportNotice": "Nhập toàn bộ cấu hình sẽ ghi đè hoàn toàn mọi tùy chọn (bao gồm bộ quy tắc, MitM, plugin, v.v.). Nếu muốn giữ cấu hình tùy chỉnh, hãy chọn Chỉ nhập nút. Lần đầu dùng Loon nên nhập toàn bộ cấu hình.",
     "importTo": "Nhập vào {{client}}",
     "viewDocsBtn": "Cần trợ giúp? Xem hướng dẫn"
   },

@@ -81,7 +81,7 @@ class SubscriptionTemplateResetTest extends TestCase
             default => $default."\n# custom template\n",
         };
         $other = $name === 'stash' ? 'clashmeta' : 'stash';
-        SubscribeTemplate::setContent($other, "mixed-port: 45000\n");
+        SubscribeTemplate::setContent($other, "mixed-port: 45000\nproxy-groups: []\n");
         foreach ([null, '', " \n\t "] as $reset) {
             $this->postJson("$config/save", [$key => $custom])->assertOk();
             $this->getJson("$config/fetch")->assertOk()->assertJsonPath("data.subscribe_template_meta.$name.source", 'custom')
@@ -92,7 +92,7 @@ class SubscriptionTemplateResetTest extends TestCase
                 ->assertJsonPath('data.subscribe_template.'.$key, $default);
             $this->assertNull(SubscribeTemplate::whereName($name)->value('content'));
             $this->assertSame($original, $download());
-            $this->assertSame("mixed-port: 45000\n", SubscribeTemplate::whereName($other)->value('content'));
+            $this->assertSame("mixed-port: 45000\nproxy-groups: []\n", SubscribeTemplate::whereName($other)->value('content'));
         }
     }
 }

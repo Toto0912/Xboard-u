@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
 use App\Support\LoonTemplate;
+use App\Support\SubscribeTemplateValidator;
 use Illuminate\Validation\ValidationException;
 use App\Services\MailService;
 use App\Services\TelegramService;
@@ -227,18 +228,35 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
-        if (array_key_exists('subscribe_template_loon', $data)) {
-            $value = $data['subscribe_template_loon'];
-            if (trim((string) $value) === '') {
-                $data['subscribe_template_loon'] = null;
-            } else {
-                try {
-                    LoonTemplate::compile($value);
-                } catch (\InvalidArgumentException $error) {
-                    throw ValidationException::withMessages(['subscribe_template_loon' => [$error->getMessage()]]);
-                }
+        $templateKeys = [
+            'subscribe_template_singbox' => 'singbox',
+            'subscribe_template_clash' => 'clash',
+            'subscribe_template_clashmeta' => 'clashmeta',
+            'subscribe_template_stash' => 'stash',
+            'subscribe_template_surge' => 'surge',
+            'subscribe_template_surfboard' => 'surfboard',
+            'subscribe_template_loon' => 'loon',
+        ];
+        $templateErrors = [];
+        foreach ($templateKeys as $key => $templateName) {
+            if (!array_key_exists($key, $data)) {
+                continue;
+            }
+            $value = $data[$key];
+            if ($value === null || trim((string) $value) === '') {
+                $data[$key] = null;
+                continue;
+            }
+            try {
+                SubscribeTemplateValidator::validate($templateName, (string) $value);
+            } catch (\InvalidArgumentException $error) {
+                $templateErrors[$key] = [$error->getMessage()];
             }
         }
+        if ($templateErrors !== []) {
+            throw ValidationException::withMessages($templateErrors);
+        }
+
         $oldToken = admin_setting('telegram_bot_token');
         $newToken = $data['telegram_bot_token'] ?? null;
         if (filled($oldToken) && filled($newToken) && $oldToken !== $newToken
@@ -251,16 +269,6 @@ class ConfigController extends Controller
             $this->registerTelegramWebhook($newToken, $this->resolveTelegramWebhookUrl($base));
             unset($data['telegram_bot_token']);
         }
-
-        $templateKeys = [
-            'subscribe_template_singbox' => 'singbox',
-            'subscribe_template_clash' => 'clash',
-            'subscribe_template_clashmeta' => 'clashmeta',
-            'subscribe_template_stash' => 'stash',
-            'subscribe_template_surge' => 'surge',
-            'subscribe_template_surfboard' => 'surfboard',
-            'subscribe_template_loon' => 'loon',
-        ];
 
         foreach ($data as $k => $v) {
             if (isset($templateKeys[$k])) {

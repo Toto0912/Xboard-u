@@ -8,6 +8,7 @@ use Symfony\Component\Yaml\Yaml;
 use App\Support\AbstractProtocol;
 use App\Support\ClashProxyGroups;
 use App\Support\ClashTemplate;
+use App\Support\SubscriptionHeaders;
 
 class Clash extends AbstractProtocol
 {
@@ -82,13 +83,13 @@ class Clash extends AbstractProtocol
             }
         }
 
-        $config['proxies'] = array_merge($config['proxies'] ? $config['proxies'] : [], $proxy);
+        $config['proxies'] = array_merge(!empty($config['proxies']) && is_array($config['proxies']) ? $config['proxies'] : [], $proxy);
         $config['proxy-groups'] = ClashProxyGroups::appendNodes($config['proxy-groups'], $proxies);
 
         $yaml = Yaml::dump($config, 2, 4, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE);
         return response($yaml)
             ->header('content-type', 'text/yaml')
-            ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user))
             ->header('profile-update-interval', '24')
             ->header('content-disposition', 'attachment;filename*=UTF-8\'\'' . rawurlencode($appName))
             ->header('profile-web-page-url', admin_setting('app_url'));

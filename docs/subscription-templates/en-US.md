@@ -13,7 +13,7 @@ Under System configuration → Subscription templates, choose the placeholders s
 Xboard = $loon_nodes_url,enabled=true
 ```
 
-Define this remote source once and reference it or its filter in a policy group. To embed nodes instead, remove the remote source and use `$proxies` with a policy group. Loon accepts one of these modes per template.
+Define this remote source once and reference it or its filter (`[Remote Filter]` supports `NameRegex`, `NameKeyword`, and `NodeSelect`) in a policy group. To embed nodes instead, remove the remote source and use `$proxies` with a policy group. Loon accepts one of these modes per template.
 
 ## Update URL, subscription host and usage
 
@@ -27,7 +27,7 @@ Define this remote source once and reference it or its filter in a policy group.
 DOMAIN,$subs_domain,DIRECT
 ```
 
-It expands in place to an exact rule for each public subscription host: DOMAIN for hostnames, IP-CIDR /32 for IPv4 and IP-CIDR6 /128 for IPv6. Each rule retains the original trailing options. With `DOMAIN,$subs_domain,REJECT` or a named proxy group, only the host selected for this response is substituted. The seven bundled templates do not add a subscription-specific direct rule by default.
+It expands in place to an exact rule for each public subscription host: `DOMAIN` for hostnames (internationalized domains are normalized to lowercase Punycode ASCII), `IP-CIDR /32` for IPv4, and `IP-CIDR6 /128` for IPv6. Generated IP rules automatically append `,no-resolve` without duplication, while `DOMAIN` rules do not; any other trailing options are preserved in their original order. With `DOMAIN,$subs_domain,REJECT` or a named proxy group, only the host selected for this response is substituted. The seven bundled templates do not add a subscription-specific direct rule by default.
 
 ## Clash clients and sing-box
 

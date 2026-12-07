@@ -13,7 +13,7 @@
 Xboard = $loon_nodes_url,enabled=true
 ```
 
-同一份 Loon 模板中，远程源只定义一次，策略组引用该源或对应的筛选器。改用内嵌节点时，移除这个远程源，改用 `$proxies` 配合策略组。两种模式不能混用。
+同一份 Loon 模板中，远程源只定义一次，策略组引用该源或对应的筛选器（`[Remote Filter]` 支持 `NameRegex`、`NameKeyword` 和 `NodeSelect`）。改用内嵌节点时，移除这个远程源，改用 `$proxies` 配合策略组。两种模式不能混用。
 
 ## 更新地址、订阅主机与用量
 
@@ -27,7 +27,7 @@ Xboard = $loon_nodes_url,enabled=true
 DOMAIN,$subs_domain,DIRECT
 ```
 
-这行会原位展开为各公开订阅主机的精确规则，域名使用 DOMAIN，IPv4 使用 IP-CIDR /32，IPv6 使用 IP-CIDR6 /128；行末选项随每行保留。写成 `DOMAIN,$subs_domain,REJECT` 或指定代理组时，只代入本次选中的一个主机。七份内置模板默认均不添加订阅地址专用直连规则。
+这行会原位展开为各公开订阅主机的精确规则，域名使用 `DOMAIN`（国际化域名自动转为小写 Punycode ASCII），IPv4 使用 `IP-CIDR /32`，IPv6 使用 `IP-CIDR6 /128`。生成的 IP 规则会自动补全 `,no-resolve`（不重复追加），`DOMAIN` 规则不自动添加 `no-resolve`，其余行末选项按原顺序保留。写成 `DOMAIN,$subs_domain,REJECT` 或指定代理组时，只代入本次选中的一个主机。七份内置模板默认均不添加订阅地址专用直连规则。
 
 ## Clash 系列与 sing-box
 

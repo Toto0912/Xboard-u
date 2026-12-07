@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { x25519 } from '@noble/curves/ed25519.js';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Dices, KeyRound, Loader2, RotateCcw, RotateCw } from 'lucide-react';
+import { AlertTriangle, CircleHelp, Dices, KeyRound, Loader2, RotateCcw, RotateCw } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   generateEchKey,
@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   ANYTLS_DEFAULT_PADDING,
   canonicalizeNetwork,
@@ -279,7 +280,7 @@ export function ProtocolFields({
     const reality = (settings.reality_settings as Record<string, unknown> | undefined) ?? {};
     return (
       <div className="space-y-3.5 rounded-lg border bg-[var(--xb-panel)] p-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">SNI (server_name)</Label>
             <Input
@@ -290,7 +291,27 @@ export function ProtocolFields({
             />
           </div>
           <div className="space-y-1.5">
-            <Label className="text-xs text-muted-foreground">Handshake Port</Label>
+            <div className="flex items-center gap-1.5">
+              <Label className="text-xs text-muted-foreground">Handshake Port</Label>
+              <Tooltip delayDuration={150}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={t('serverNode.realityHandshakePortHint')}
+                    className="inline-flex cursor-help items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <CircleHelp className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent
+                  side="top"
+                  align="start"
+                  className="z-[60] max-w-xs border bg-popover px-3 py-2 text-xs leading-relaxed text-popover-foreground shadow-md"
+                >
+                  {t('serverNode.realityHandshakePortHint')}
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <Input
               className="h-10 font-mono text-xs"
               value={String(reality.server_port ?? '')}
@@ -744,7 +765,7 @@ export function ProtocolFields({
 
       {protocol === 'hysteria' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{t('serverNode.version')}</Label>
               <Select
@@ -849,7 +870,7 @@ export function ProtocolFields({
 
       {protocol === 'tuic' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
             <div className="space-y-1.5">
               <Label className="text-xs text-muted-foreground">{t('serverNode.version')}</Label>
               <Select

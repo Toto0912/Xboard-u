@@ -23,9 +23,13 @@ import 'monaco-editor/languages/definitions/yaml/register.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import HtmlWorker from 'monaco-editor/language/html/html.worker.js?worker';
-import { formatTemplate, getTemplateDiagnostics } from '@/lib/templateTools';
+import {
+  formatTemplate,
+  getTemplateDiagnostics,
+  type TemplateToolKind,
+} from '@/lib/templateTools';
 
-export type MonacoLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'loon' | 'text';
+export type MonacoLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'surfboard' | 'loon' | 'text';
 
 interface MonacoEditorCoreProps {
   value: string;
@@ -34,7 +38,14 @@ interface MonacoEditorCoreProps {
   height: string;
   readOnly?: boolean;
   isDark: boolean;
+  templateTools?: TemplateToolKind;
+  allowEmpty?: boolean;
 }
+
+const modelMetaMap = new WeakMap<
+  monaco.editor.ITextModel,
+  { toolKind?: TemplateToolKind; allowEmpty: boolean }
+>();
 
 let monacoConfigured = false;
 
@@ -80,13 +91,20 @@ function ensureMonacoSetup(): void {
     },
   });
 
-  for (const id of ['surge-conf', 'loon-conf']) {
+  for (const id of ['surge-conf', 'surfboard-conf', 'loon-conf']) {
     monaco.languages.register({ id });
+    const commentRules: monaco.languages.IMonarchLanguageRule[] =
+      id === 'surfboard-conf'
+        ? [
+            [/^\s*[#;].*$/, 'comment'],
+            [/^\s*\/\/.*$/, 'comment'],
+          ]
+        : [[/^\s*[#;].*$/, 'comment']];
     monaco.languages.setMonarchTokensProvider(id, {
       tokenizer: {
         root: [
           [/^#!.*$/, 'metatag'],
-          [/^\s*[#;].*$/, 'comment'],
+          ...commentRules,
           [/^\s*\[[^\]\n]+\]/, 'keyword'],
           [/^\s*[A-Za-z0-9_.-]+(?=\s*=)/, 'attribute.name'],
           [/\$[a-zA-Z_][a-zA-Z0-9_]*/, 'variable.predefined'],
@@ -110,15 +128,24 @@ function ensureMonacoSetup(): void {
     });
   }
 
-  for (const [langId, toolKind] of [
+  for (const [langId, fallbackKind] of [
     ['yaml', 'yaml'],
     ['surge-conf', 'conf'],
+    ['surfboard-conf', 'surfboard'],
     ['loon-conf', 'loon'],
+    ['json', 'json'],
   ] as const) {
     monaco.languages.registerDocumentFormattingEditProvider(langId, {
       provideDocumentFormattingEdits(model) {
+        const meta = modelMetaMap.get(model);
+        const toolKind = meta?.toolKind ?? fallbackKind;
+        const allowEmpty = meta?.allowEmpty ?? false;
+        const val = model.getValue();
+        if (allowEmpty && !val.trim()) {
+          return [];
+        }
         try {
-          const formatted = formatTemplate(toolKind, model.getValue());
+          const formatted = formatTemplate(toolKind, val, { allowEmpty });
           return [
             {
               range: model.getFullModelRange(),
@@ -133,16 +160,22 @@ function ensureMonacoSetup(): void {
   }
 }
 
-function toMonacoLang(lang: MonacoLanguage): string {
+function toMonacoLang(
+  lang: MonacoLanguage,
+  value: string,
+  allowEmpty: boolean,
+): string {
   switch (lang) {
     case 'json':
-      return 'json';
+      return allowEmpty && !value.trim() ? 'plaintext' : 'json';
     case 'yaml':
       return 'yaml';
     case 'html':
       return 'html';
     case 'loon':
       return 'loon-conf';
+    case 'surfboard':
+      return 'surfboard-conf';
     case 'conf':
       return 'surge-conf';
     default:
@@ -150,18 +183,46 @@ function toMonacoLang(lang: MonacoLanguage): string {
   }
 }
 
+function resolveToolKind(
+  language: MonacoLanguage,
+  templateTools?: TemplateToolKind,
+): TemplateToolKind | undefined {
+  if (templateTools) return templateTools;
+  if (language === 'yaml' || language === 'conf' || language === 'surfboard' || language === 'loon') {
+    return language;
+  }
+  return undefined;
+}
+
 function updateCustomMarkers(
   model: monaco.editor.ITextModel,
   language: MonacoLanguage,
+  templateTools: TemplateToolKind | undefined,
+  allowEmpty: boolean,
 ): void {
-  if (language !== 'yaml' && language !== 'conf' && language !== 'loon') {
+  const val = model.getValue();
+  const targetLang = toMonacoLang(language, val, allowEmpty);
+  if (model.getLanguageId() !== targetLang) {
+    monaco.editor.setModelLanguage(model, targetLang);
+  }
+
+  const toolKind = resolveToolKind(language, templateTools);
+  if (!toolKind || language === 'html' || language === 'text') {
     monaco.editor.setModelMarkers(model, 'xboard-validator', []);
     return;
   }
 
-  const diagnostics = getTemplateDiagnostics(language, model.getValue());
+  if (language === 'json' && toolKind !== 'singbox') {
+    monaco.editor.setModelMarkers(model, 'xboard-validator', []);
+    return;
+  }
+
+  const diagnostics = getTemplateDiagnostics(toolKind, val, { allowEmpty });
   const markers: monaco.editor.IMarkerData[] = diagnostics.map((d) => ({
-    severity: monaco.MarkerSeverity.Error,
+    severity:
+      d.severity === 'warning'
+        ? monaco.MarkerSeverity.Warning
+        : monaco.MarkerSeverity.Error,
     startLineNumber: d.startLineNumber,
     startColumn: d.startColumn,
     endLineNumber: d.endLineNumber,
@@ -178,6 +239,8 @@ export default function MonacoEditorCore({
   height,
   readOnly = false,
   isDark,
+  templateTools,
+  allowEmpty = false,
 }: MonacoEditorCoreProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -185,18 +248,26 @@ export default function MonacoEditorCore({
   const onChangeRef = useRef(onChange);
   const syncingValue = useRef(false);
   const languageRef = useRef(language);
+  const templateToolsRef = useRef(templateTools);
+  const allowEmptyRef = useRef(allowEmpty);
   const markerTimerRef = useRef<number | null>(null);
 
   onChangeRef.current = onChange;
   languageRef.current = language;
+  templateToolsRef.current = templateTools;
+  allowEmptyRef.current = allowEmpty;
 
   useEffect(() => {
     ensureMonacoSetup();
     const container = containerRef.current;
     if (!container) return;
 
-    const model = monaco.editor.createModel(value, toMonacoLang(language));
+    const model = monaco.editor.createModel(
+      value,
+      toMonacoLang(language, value, allowEmpty),
+    );
     modelRef.current = model;
+    modelMetaMap.set(model, { toolKind: templateTools, allowEmpty });
 
     const editor = monaco.editor.create(container, {
       model,
@@ -216,17 +287,31 @@ export default function MonacoEditorCore({
     });
     editorRef.current = editor;
 
-    updateCustomMarkers(model, language);
+    updateCustomMarkers(model, language, templateTools, allowEmpty);
 
     const sub = model.onDidChangeContent(() => {
       const next = model.getValue();
       if (!syncingValue.current) onChangeRef.current(next);
 
+      const targetLang = toMonacoLang(
+        languageRef.current,
+        next,
+        allowEmptyRef.current,
+      );
+      if (model.getLanguageId() !== targetLang) {
+        monaco.editor.setModelLanguage(model, targetLang);
+      }
+
       if (markerTimerRef.current !== null) {
         window.clearTimeout(markerTimerRef.current);
       }
       markerTimerRef.current = window.setTimeout(() => {
-        updateCustomMarkers(model, languageRef.current);
+        updateCustomMarkers(
+          model,
+          languageRef.current,
+          templateToolsRef.current,
+          allowEmptyRef.current,
+        );
       }, 300);
     });
 
@@ -255,9 +340,9 @@ export default function MonacoEditorCore({
   useEffect(() => {
     const model = modelRef.current;
     if (!model) return;
-    monaco.editor.setModelLanguage(model, toMonacoLang(language));
-    updateCustomMarkers(model, language);
-  }, [language]);
+    modelMetaMap.set(model, { toolKind: templateTools, allowEmpty });
+    updateCustomMarkers(model, language, templateTools, allowEmpty);
+  }, [language, templateTools, allowEmpty]);
 
   useEffect(() => {
     const model = modelRef.current;
@@ -269,7 +354,12 @@ export default function MonacoEditorCore({
       } finally {
         syncingValue.current = false;
       }
-      updateCustomMarkers(model, languageRef.current);
+      updateCustomMarkers(
+        model,
+        languageRef.current,
+        templateToolsRef.current,
+        allowEmptyRef.current,
+      );
     }
   }, [value]);
 

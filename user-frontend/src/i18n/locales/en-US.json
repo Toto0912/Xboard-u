@@ -125,7 +125,12 @@
     "copySubUrl": "Copy Subscription URL",
     "scanQrCode": "Scan QR Code",
     "qrModalDesc": "Scan the QR code below with a compatible client",
-    "loonProfile": "Loon imports a complete profile with nodes, policy groups and rules.",
+    "loonProfile": "Select Import to Loon to choose between a full profile or nodes only.",
+    "loonImportTitle": "Import to Loon",
+    "loonImportDesc": "Choose how to import into Loon",
+    "loonImportProfile": "Import Full Profile",
+    "loonImportNodes": "Import Nodes Only",
+    "loonImportNotice": "Importing the full profile will completely overwrite all settings (including rulesets, MitM, plugins, etc.). To keep your custom settings, choose Import Nodes Only. Full profile import is recommended for first-time Loon users.",
     "importTo": "Import to {{client}}",
     "viewDocsBtn": "Need help? View tutorials"
   },

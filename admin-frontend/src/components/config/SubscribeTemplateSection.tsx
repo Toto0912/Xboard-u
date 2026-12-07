@@ -18,12 +18,12 @@ const TEMPLATE_DEFS: Array<{
   language: CodeLanguage;
   tools: TemplateToolKind;
 }> = [
-  { name: 'singbox', label: 'sing-box', language: 'json', tools: 'json' },
-  { name: 'clash', label: 'Clash', language: 'yaml', tools: 'yaml' },
-  { name: 'clashmeta', label: 'Clash Meta', language: 'yaml', tools: 'yaml' },
-  { name: 'stash', label: 'Stash', language: 'yaml', tools: 'yaml' },
+  { name: 'singbox', label: 'sing-box', language: 'json', tools: 'singbox' },
+  { name: 'clash', label: 'Clash', language: 'yaml', tools: 'clash' },
+  { name: 'clashmeta', label: 'Clash Meta', language: 'yaml', tools: 'clash' },
+  { name: 'stash', label: 'Stash', language: 'yaml', tools: 'clash' },
   { name: 'surge', label: 'Surge', language: 'conf', tools: 'conf' },
-  { name: 'surfboard', label: 'Surfboard', language: 'conf', tools: 'conf' },
+  { name: 'surfboard', label: 'Surfboard', language: 'surfboard', tools: 'surfboard' },
   { name: 'loon', label: 'Loon', language: 'loon', tools: 'loon' },
 ];
 
@@ -109,6 +109,7 @@ export function SubscribeTemplateSection({
                   height="460px"
                   readOnly={saveMutation.isPending}
                   templateTools={tpl.tools}
+                  allowEmpty
                   onChange={(value) => change(key, value)}
                 />
               </TabsContent>

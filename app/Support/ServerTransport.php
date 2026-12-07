@@ -306,6 +306,50 @@ final class ServerTransport
                 $params['headers'] = $headers;
             }
         }
+        if ($settings['network'] === 'httpupgrade') {
+            $host = null;
+            if (array_key_exists('host', $params)) {
+                $rawHost = $params['host'];
+                if (is_array($rawHost)) {
+                    foreach ($rawHost as $candidate) {
+                        if (is_string($candidate) && trim($candidate) !== '') {
+                            $host = trim($candidate);
+                            break;
+                        }
+                    }
+                } elseif (is_string($rawHost) && trim($rawHost) !== '') {
+                    $host = trim($rawHost);
+                }
+            }
+
+            if (is_array($params['headers'] ?? null)) {
+                $headers = $params['headers'];
+                $legacyHost = null;
+                if (isset($headers['Host']) && is_string($headers['Host']) && trim($headers['Host']) !== '') {
+                    $legacyHost = trim($headers['Host']);
+                }
+                foreach ($headers as $name => $value) {
+                    if (strcasecmp((string) $name, 'Host') === 0) {
+                        if ($legacyHost === null && is_string($value) && trim($value) !== '') {
+                            $legacyHost = trim($value);
+                        }
+                        unset($headers[$name]);
+                    }
+                }
+                $host ??= $legacyHost;
+                if ($headers === []) {
+                    unset($params['headers']);
+                } else {
+                    $params['headers'] = $headers;
+                }
+            }
+
+            if ($host !== null) {
+                $params['host'] = $host;
+            } else {
+                unset($params['host']);
+            }
+        }
         if (($settings['network'] ?? null) === 'grpc' && !isset($params['serviceName']) && isset($params['service_name'])) {
             $params['serviceName'] = $params['service_name'];
         }
@@ -341,7 +385,11 @@ final class ServerTransport
             'grpc' => !empty($params['idle_timeout']) || !empty($params['ping_timeout']) || !empty($params['permit_without_stream']),
             'http', 'h2' => !empty($params['headers']) || !empty($params['method'])
                 || !empty($params['idle_timeout']) || !empty($params['ping_timeout']),
-            'httpupgrade' => !empty($params['headers']),
+            'httpupgrade' => is_array($params['headers'] ?? null)
+                && (bool) array_filter(
+                    array_keys($params['headers']),
+                    static fn ($key): bool => strcasecmp((string) $key, 'Host') !== 0,
+                ),
             default => false,
         };
     }

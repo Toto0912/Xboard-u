@@ -5,6 +5,7 @@ namespace App\Protocols;
 use App\Utils\Helper;
 use App\Support\AbstractProtocol;
 use App\Support\NaiveSubscription;
+use App\Support\SubscriptionHeaders;
 use App\Models\Server;
 
 class Shadowrocket extends AbstractProtocol
@@ -73,7 +74,8 @@ class Shadowrocket extends AbstractProtocol
             }
         }
         return response(base64_encode($uri))
-            ->header('content-type', 'text/plain');
+            ->header('content-type', 'text/plain')
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user));
     }
 
 

@@ -110,8 +110,8 @@ class PublicSubscriptionAddressTest extends TestCase
                 $output = $this->get($this->path.'?flag='.$format)->assertOk()->getContent();
                 $this->assertEquals(2, substr_count($output,'DOMAIN,hard.test,DIRECT'));
                 foreach (['IP-CIDR,192.0.2.4/32','IP-CIDR6,2001:db8::5/128'] as $ip) {
-                    $this->assertEquals(1, substr_count($output, "$ip,DIRECT,no-resolve"));
-                    $this->assertMatchesRegularExpression('~^'.preg_quote("$ip,DIRECT",'~').'\r?$~m',$output);
+                    $this->assertEquals(2, substr_count($output, "$ip,DIRECT,no-resolve"));
+                    $this->assertDoesNotMatchRegularExpression('~^'.preg_quote("$ip,DIRECT",'~').'\r?$~m',$output);
                 }
                 $this->assertMatchesRegularExpression('~^DOMAIN,(192\.0\.2\.4|2001:db8::5),REJECT\r?$~m',$output);
                 $this->assertSame($custom, SubscribeTemplate::getContent($format));
@@ -141,6 +141,7 @@ class PublicSubscriptionAddressTest extends TestCase
             }
         } finally {
             SubscribeTemplate::setContent('surge', null);
+            admin_setting(['subscribe_url' => '', 'app_url' => '']);
         }
     }
 
@@ -289,4 +290,59 @@ class PublicSubscriptionAddressTest extends TestCase
         }
     }
 
+    public function test_invalid_app_url_falls_back_to_browser_origin_and_mixed_hosts_dedupe_no_resolve(): void
+    {
+        $user = User::whereEmail('address@example.test')->firstOrFail();
+        \Laravel\Sanctum\Sanctum::actingAs($user);
+        foreach (['panel.test', 'ftp://panel.test', 'javascript:alert(1)', 'https://'] as $badAppUrl) {
+            admin_setting(['subscribe_url' => '', 'app_url' => $badAppUrl]);
+            $data = $this->getJson('http://visit.example.test:8080/api/v1/user/getSubscribe')->assertOk()->json('data');
+            $this->assertSame('http://visit.example.test:8080'.$this->path, $data['subscribe_url']);
+            $this->assertSame('.'.$this->path, $data['subscribe_browser_path'] ?? null);
+        }
+
+        admin_setting(['subscribe_url' => 'https://sub.example.test,https://192.0.2.10:8443,https://[2001:db8::10]:9443']);
+        try {
+            foreach (['surge', 'surfboard', 'loon'] as $format) {
+                $opt = $format === 'loon' ? 'force-remote-dns' : 'extended-matching';
+                $base = $format === 'loon' ? file_get_contents(resource_path('rules/default.loon.conf')) : SubscribeTemplate::getContent($format);
+                $custom = str_replace('[Rule]', "[Rule]\nDOMAIN,\$subs_domain,DIRECT,{$opt}\nDOMAIN,\$subs_domain,DIRECT,NO-RESOLVE,{$opt}", $base);
+                try {
+                    SubscribeTemplate::setContent($format, $custom);
+                    $out = $this->get($this->path.'?flag='.$format)->assertOk()->getContent();
+                    $this->assertStringContainsString("DOMAIN,sub.example.test,DIRECT,{$opt}", $out);
+                    $this->assertStringContainsString("DOMAIN,sub.example.test,DIRECT,NO-RESOLVE,{$opt}", $out);
+                    $this->assertStringContainsString("IP-CIDR,192.0.2.10/32,DIRECT,{$opt},no-resolve", $out);
+                    $this->assertStringContainsString("IP-CIDR6,2001:db8::10/128,DIRECT,{$opt},no-resolve", $out);
+                    $this->assertStringContainsString("IP-CIDR,192.0.2.10/32,DIRECT,NO-RESOLVE,{$opt}", $out);
+                    $this->assertStringContainsString("IP-CIDR6,2001:db8::10/128,DIRECT,NO-RESOLVE,{$opt}", $out);
+                    $this->assertStringNotContainsString(',no-resolve,no-resolve', strtolower($out));
+                } finally {
+                    SubscribeTemplate::setContent($format, null);
+                }
+            }
+        } finally {
+            admin_setting(['subscribe_url' => '', 'app_url' => '']);
+        }
+    }
+
+    public function test_idn_hosts_are_normalized_to_punycode_ascii_for_rules_only(): void
+    {
+        admin_setting(['subscribe_url' => 'https://bücher.example:8443/sub,https://xn--bcher-kva.example:8443/sub,https://[2001:db8::5]:8443']);
+        SubscribeTemplate::setContent('surge', "[Rule]\nDOMAIN,\$subs_domain,DIRECT\nFINAL,DIRECT");
+        try {
+            $user = User::whereEmail('address@example.test')->firstOrFail();
+            \Laravel\Sanctum\Sanctum::actingAs($user);
+            $subData = $this->getJson('https://origin.test/api/v1/user/getSubscribe')->assertOk()->json('data');
+            $this->assertMatchesRegularExpression('~^https://(?:bücher\.example|xn--bcher-kva\.example|\[2001:db8::5\]):8443~u', $subData['subscribe_url']);
+
+            $out = $this->get($this->path.'?flag=surge')->assertOk()->getContent();
+            $this->assertSame(1, substr_count($out, 'DOMAIN,xn--bcher-kva.example,DIRECT'));
+            $this->assertStringNotContainsString('DOMAIN,bücher.example,DIRECT', $out);
+            $this->assertSame(1, substr_count($out, 'IP-CIDR6,2001:db8::5/128,DIRECT,no-resolve'));
+        } finally {
+            SubscribeTemplate::setContent('surge', null);
+            admin_setting(['subscribe_url' => '', 'app_url' => '']);
+        }
+    }
 }

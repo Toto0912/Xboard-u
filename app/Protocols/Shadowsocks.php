@@ -3,6 +3,7 @@
 namespace App\Protocols;
 
 use App\Support\AbstractProtocol;
+use App\Support\SubscriptionHeaders;
 use App\Models\Server;
 
 class Shadowsocks extends AbstractProtocol
@@ -42,7 +43,8 @@ class Shadowsocks extends AbstractProtocol
         $subs['servers'] = array_merge($subs['servers'], $configs);
 
         return response()->json($subs)
-            ->header('content-type', 'application/json');
+            ->header('content-type', 'application/json')
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user));
     }
 
     public static function SIP008($server, $user)

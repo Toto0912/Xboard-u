@@ -13,7 +13,7 @@ import { useUiStore } from '@/stores/ui';
 
 const MonacoEditorCore = lazy(() => import('@/components/shared/MonacoEditorCore'));
 
-export type CodeLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'loon' | 'text';
+export type CodeLanguage = 'json' | 'yaml' | 'html' | 'conf' | 'surfboard' | 'loon' | 'text';
 
 interface CodeEditorProps {
   value: string;
@@ -23,6 +23,7 @@ interface CodeEditorProps {
   readOnly?: boolean;
   showJsonTools?: boolean;
   templateTools?: TemplateToolKind;
+  allowEmpty?: boolean;
 }
 
 function useResolvedDark(): boolean {
@@ -51,6 +52,7 @@ export function CodeEditor({
   readOnly = false,
   showJsonTools = false,
   templateTools,
+  allowEmpty = false,
 }: CodeEditorProps) {
   const { t } = useTranslation();
   const isDark = useResolvedDark();
@@ -58,23 +60,31 @@ export function CodeEditor({
   const effectiveTools: TemplateToolKind | undefined =
     templateTools ?? (showJsonTools && language === 'json' ? 'json' : undefined);
 
-  const validateLabel =
-    effectiveTools?.startsWith('json')
-      ? t('common.validateJson')
-      : effectiveTools === 'yaml'
-        ? t('common.validateYaml')
-        : t('common.validateConf');
+  const isJsonLike =
+    effectiveTools === 'json' ||
+    effectiveTools === 'json-array' ||
+    effectiveTools === 'singbox';
+  const isYamlLike = effectiveTools === 'yaml' || effectiveTools === 'clash';
 
-  const validSuccessMessage =
-    effectiveTools?.startsWith('json')
-      ? t('common.jsonValid')
-      : effectiveTools === 'yaml'
-        ? t('common.yamlValid')
-        : t('common.confValid');
+  const validateLabel = isJsonLike
+    ? t('common.validateJson')
+    : isYamlLike
+      ? t('common.validateYaml')
+      : t('common.validateConf');
+
+  const validSuccessMessage = isJsonLike
+    ? t('common.jsonValid')
+    : isYamlLike
+      ? t('common.yamlValid')
+      : t('common.confValid');
 
   const handleValidate = () => {
     if (!effectiveTools) return;
-    const res = validateTemplate(effectiveTools, value);
+    if (allowEmpty && !value.trim()) {
+      toast.info(t('common.emptyRestoresDefault'));
+      return;
+    }
+    const res = validateTemplate(effectiveTools, value, { allowEmpty });
     if (res.ok) {
       toast.success(validSuccessMessage);
     } else {
@@ -84,8 +94,15 @@ export function CodeEditor({
 
   const handleFormat = () => {
     if (!effectiveTools) return;
+    if (allowEmpty && !value.trim()) {
+      if (value !== '') {
+        onChange('');
+      }
+      toast.info(t('common.emptyRestoresDefault'));
+      return;
+    }
     try {
-      const next = formatTemplate(effectiveTools, value);
+      const next = formatTemplate(effectiveTools, value, { allowEmpty });
       onChange(next);
       toast.success(t('common.formatted'));
     } catch (err) {
@@ -146,6 +163,8 @@ export function CodeEditor({
           height={height}
           readOnly={readOnly}
           isDark={isDark}
+          templateTools={effectiveTools}
+          allowEmpty={allowEmpty}
         />
       </Suspense>
     </div>

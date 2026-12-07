@@ -72,7 +72,7 @@ class LoonSubscriptionTest extends TestCase
         $this->assertStringContainsString('FINAL,Available',$this->get('/s/'.$this->user->token,['User-Agent'=>'Loon/1014'])->getContent());
         $custom=$default."\n# custom\n[Host]\n# no active entries\n";
         $this->postJson("$this->api/save",[$this->key=>$custom])->assertOk();
-        $this->postJson("$this->api/save",['subscribe_template_surge'=>'other draft'])->assertOk();
+        $this->postJson("$this->api/save",['subscribe_template_surge'=>"[General]\nloglevel = notify\n[Rule]\nFINAL,DIRECT\n"])->assertOk();
         $this->assertSame($custom,LoonTemplate::state()['text']);
         foreach (['   ',null] as $empty) {
             $this->postJson("$this->api/save",[$this->key=>$empty])->assertOk();
@@ -218,6 +218,138 @@ class LoonSubscriptionTest extends TestCase
         $body="[General]\n[Proxy]\n\$proxies\nstatic = Shadowsocks,localhost,8000,aes-128-gcm,pw\n[Proxy Group]\nA = url-test,\$proxy_group,url=https://test.example\nB = fallback,static,\$proxy_group,interval=30\n[Rule]\nFINAL,A";
         $result=LoonTemplate::render(LoonTemplate::compile($body),[],'panel.test');
         $this->assertStringContainsString("A = select,REJECT\nB = fallback,static,interval=30",$result);
+    }
+
+    public function test_p1_2_transports_httpupgrade_obfs_encryption_and_field_encoding(): void
+    {
+        $this->node('vmess-tcp-plain', 'vmess', ['network' => 'tcp']);
+        $this->node('vmess-tcp-http', 'vmess', ['network' => 'tcp', 'network_settings' => ['header' => ['type' => 'http', 'request' => ['path' => ['/v'], 'headers' => ['Host' => ['cdn.test']]]]]]);
+        $this->node('vmess-xhttp', 'vmess', ['network' => 'xhttp']);
+        $this->node('vmess-kcp', 'vmess', ['network' => 'kcp']);
+        $this->node('trojan-xhttp', 'trojan', ['network' => 'xhttp', 'tls' => 1]);
+        $this->node('trojan-kcp', 'trojan', ['network' => 'kcp', 'tls' => 1]);
+        $this->node('vless-quic', 'vless', ['network' => 'quic', 'tls' => 1]);
+        $this->node('hu-host-only', 'vmess', ['network' => 'httpupgrade', 'network_settings' => ['path' => '/hu', 'host' => 'hu-only.test']]);
+        $this->node('hu-legacy-host', 'vmess', ['network' => 'httpupgrade', 'network_settings' => ['path' => '/hu2', 'headers' => ['Host' => 'legacy-hu.test']]]);
+        $this->node('hu-both-hosts', 'vmess', ['network' => 'httpupgrade', 'network_settings' => ['path' => '/hu3', 'host' => 'winner.test', 'headers' => ['Host' => 'loser.test']]]);
+        $this->node('hu-extra-hdr', 'vmess', ['network' => 'httpupgrade', 'network_settings' => ['host' => 'ok.test', 'headers' => ['Host' => 'ok.test', 'X-Custom' => '1']]]);
+
+        $this->node('hy2-plain', 'hysteria', ['version' => 2, 'tls' => ['server_name' => 'hy.test']]);
+        $this->node('hy2-salamander', 'hysteria', ['version' => 2, 'obfs' => ['open' => true, 'type' => 'salamander', 'password' => 'obfs-secret']]);
+        $this->node('hy2-empty-obfs', 'hysteria', ['version' => 2, 'obfs' => ['open' => true, 'type' => 'salamander', 'password' => '']]);
+        $this->node('hy2-gecko', 'hysteria', ['version' => 2, 'obfs' => ['open' => true, 'type' => 'gecko', 'password' => 'gecko-pw']]);
+        $this->node('hy2-unknown-obfs', 'hysteria', ['version' => 2, 'obfs' => ['open' => true, 'type' => 'other', 'password' => 'pw']]);
+
+        $this->node('vless-enc-off', 'vless', ['network' => 'tcp', 'encryption' => ['enabled' => false, 'encryption' => 'mlkem', 'decryption' => 'priv']]);
+        $this->node('vless-enc-none', 'vless', ['network' => 'tcp', 'encryption' => ['enabled' => true, 'encryption' => 'none', 'decryption' => 'priv']]);
+        $this->node('vless-enc-on', 'vless', ['network' => 'tcp', 'encryption' => ['enabled' => true, 'encryption' => 'mlkem768.key', 'decryption' => 'secret-decryption-key']]);
+        $this->node('vless-enc-missing', 'vless', ['network' => 'tcp', 'encryption' => ['enabled' => true, 'encryption' => '']]);
+
+        $this->node('ss-comma-pw', 'shadowsocks', ['cipher' => 'aes-128-gcm']);
+        Server::where('name', 'ss-comma-pw')->update(['port' => 8388]);
+        $commaNode = Server::create(['name' => 'comma-ws', 'type' => 'vless', 'host' => 'node.example', 'port' => 443, 'server_port' => 443,
+            'group_ids' => [1], 'show' => true, 'enabled' => true, 'rate' => 1,
+            'protocol_settings' => ['network' => 'ws', 'tls' => 1, 'tls_settings' => ['server_name' => 'sni.test'],
+                'network_settings' => ['path' => '/ws?a=1,2&b=中文', 'headers' => ['Host' => 'ws.test']]]]);
+        $badQuote = Server::create(['name' => 'quote-node', 'type' => 'trojan', 'host' => 'node.example', 'port' => 443, 'server_port' => 443,
+            'group_ids' => [1], 'show' => true, 'enabled' => true, 'rate' => 1,
+            'protocol_settings' => ['tls' => 1, 'tls_settings' => ['server_name' => 'bad"quote.test']]]);
+        $afterQuote = Server::create(['name' => 'quote-node', 'type' => 'trojan', 'host' => 'node.example', 'port' => 443, 'server_port' => 443,
+            'group_ids' => [1], 'show' => true, 'enabled' => true, 'rate' => 1,
+            'protocol_settings' => ['tls' => 1, 'tls_settings' => ['server_name' => 'good.test']]]);
+
+        $res = $this->get('/s/'.$this->user->token.'?loon_nodes=1', ['User-Agent' => 'Loon/1014'])->assertOk();
+        $body = $this->decodeNodeList($res->getContent());
+
+        foreach (['vmess-tcp-plain=vmess', 'vmess-tcp-http=vmess', 'transport=http', 'hu-host-only=vmess', 'host=hu-only.test',
+            'hu-legacy-host=vmess', 'host=legacy-hu.test', 'hu-both-hosts=vmess', 'host=winner.test',
+            'hy2-plain=Hysteria2', 'hy2-salamander=Hysteria2', 'salamander-password=obfs-secret',
+            'vless-enc-off=VLESS', 'vless-enc-none=VLESS',
+            'comma-ws=VLESS', 'path="/ws?a=1,2&b=中文"', 'quote-node=trojan'] as $expected) {
+            $this->assertStringContainsString($expected, $body);
+        }
+        $this->assertStringNotContainsString('quote-node (2)', $body);
+        foreach (['vmess-xhttp', 'vmess-kcp', 'trojan-xhttp', 'trojan-kcp', 'vless-quic', 'hu-extra-hdr',
+            'hy2-empty-obfs', 'hy2-gecko', 'hy2-unknown-obfs', 'vless-enc-on', 'vless-enc-missing',
+            'secret-decryption-key', 'loser.test', 'bad"quote'] as $excluded) {
+            $this->assertStringNotContainsString($excluded, $body);
+        }
+        $this->assertNotNull($commaNode->id);
+        $this->assertNotNull($badQuote->id);
+        $this->assertNotNull($afterQuote->id);
+
+        // Comma password & inline $proxies mode
+        $commaPwLine = \App\Protocols\Loon::buildShadowsocks('pass,word=1', ['name' => 'ss-pw', 'host' => 'node.example', 'port' => 443, 'protocol_settings' => ['cipher' => 'aes-128-gcm']]);
+        $this->assertStringContainsString('"pass,word=1"', $commaPwLine);
+        $this->assertSame('', \App\Protocols\Loon::buildTrojan("pw\nline", ['name' => 'nl', 'host' => 'node.example', 'port' => 443, 'protocol_settings' => ['tls' => 1]]));
+    }
+
+    public function test_p2_3_loon_template_filters_comments_proxy_group_and_cache_version(): void
+    {
+        Sanctum::actingAs($this->user);
+        $validTemplate = <<<'CONF'
+[General]
+ipv6 = true
+
+[Proxy]
+; inline comment
+# hash comment
+
+[Remote Filter]
+; forward reference before [Remote Proxy]
+AllFilter = NodeSelect, Xboard
+KwFilter = NameKeyword, Xboard, FilterKey = "HK,节点=1"
+MultiFilter = NameRegex, Xboard, Backup, FilterKey = "(?i)(JP|日本)"
+LocalUnused = NodeSelect
+
+[Remote Proxy]
+Xboard = $loon_nodes_url,enabled=true
+Backup = https://other.example.test/sub,enabled=true
+
+[Proxy Group]
+PROXY = select, AllFilter, KwFilter, MultiFilter
+
+[Rule]
+; comment in rule
+FINAL,PROXY
+CONF;
+
+        $this->postJson("$this->api/save", [$this->key => $validTemplate])->assertOk();
+        $this->node('PROXY', 'shadowsocks', ['cipher' => 'aes-128-gcm']);
+        $this->node('HK-1', 'shadowsocks', ['cipher' => 'aes-128-gcm']);
+
+        $profile = $this->get('/s/'.$this->user->token.'?flag=loon', ['User-Agent' => 'Loon/1014'])->assertOk()->getContent();
+        $this->assertStringContainsString('PROXY = select, AllFilter, KwFilter, MultiFilter', $profile);
+        $this->assertStringContainsString('AllFilter = NodeSelect, Xboard', $profile);
+        $nodes = $this->decodeNodeList($this->get('/s/'.$this->user->token.'?loon_nodes=1', ['User-Agent' => 'Loon/1014'])->assertOk()->getContent());
+        $this->assertStringContainsString('PROXY (2)=Shadowsocks', $nodes);
+
+        // Misspelled source Xborad alongside valid Xboard must return 422 with field & exact line number
+        $badSource = str_replace('MultiFilter = NameRegex, Xboard, Backup', 'MultiFilter = NameRegex, Xborad, Backup', $validTemplate);
+        $res = $this->postJson("$this->api/save", [$this->key => $badSource])->assertUnprocessable()->assertJsonValidationErrors($this->key);
+        $msg = $res->json("errors.{$this->key}.0");
+        $this->assertStringContainsString('line 12', $msg);
+        $this->assertSame($validTemplate, SubscribeTemplate::whereName('loon')->value('content'));
+
+        // Stale v2 Redis cache must not bypass v3 compiler
+        \Illuminate\Support\Facades\Cache::store('redis')->put('subscribe_template:loon:remote-nodes:v2', ['stale' => true], 3600);
+        \Illuminate\Support\Facades\Cache::store('redis')->forget(LoonTemplate::CACHE_KEY);
+        $this->assertSame('custom', LoonTemplate::state()['source']);
+
+        // Third-party only source fails
+        $thirdPartyOnly = str_replace('PROXY = select, AllFilter, KwFilter, MultiFilter', 'PROXY = select, Backup', $validTemplate);
+        $this->postJson("$this->api/save", [$this->key => $thirdPartyOnly])->assertUnprocessable()->assertJsonValidationErrors($this->key);
+
+        // Inline mode with NameKeyword/NodeSelect
+        $inlineTemplate = "[General]\nipv6 = true\n[Proxy]\n\$proxies\n[Remote Filter]\nSel = NodeSelect\nKw = NameKeyword, FilterKey = \"HK\"\n[Proxy Group]\nPROXY = select, Sel, Kw\n[Rule]\nFINAL,PROXY\n";
+        $this->postJson("$this->api/save", [$this->key => $inlineTemplate])->assertOk();
+        $inlineOut = $this->get('/s/'.$this->user->token.'?flag=loon', ['User-Agent' => 'Loon/1014'])->assertOk()->getContent();
+        $this->assertStringContainsString('PROXY (2)=Shadowsocks', $inlineOut);
+
+        // Unknown-version Trojan Reality remains filtered on both inline full-profile and loon_nodes=1
+        $this->node('reality-T', 'trojan', ['tls' => 2, 'reality_settings' => ['server_name' => 'cover.test', 'public_key' => 'pk', 'short_id' => 'ab']]);
+        $inlineNoVer = $this->get('/s/'.$this->user->token.'?flag=loon')->assertOk()->getContent();
+        $this->assertStringNotContainsString('reality-T=trojan', $inlineNoVer);
     }
 }
 

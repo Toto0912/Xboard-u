@@ -6,6 +6,7 @@ use App\Models\Server;
 use App\Support\AbstractProtocol;
 use App\Support\SurgeXhttp;
 use App\Support\SubscriptionAddress;
+use App\Support\SubscriptionHeaders;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 
@@ -122,7 +123,7 @@ class Surge extends AbstractProtocol
 
         return response($config, 200)
             ->header('content-type', 'application/octet-stream')
-            ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}")
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user))
             ->header('profile-update-interval', '24')
             ->header('content-disposition', "attachment;filename*=UTF-8''" . rawurlencode($appName) . '.conf');
     }

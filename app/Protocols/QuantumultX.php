@@ -4,6 +4,7 @@ namespace App\Protocols;
 
 use App\Utils\Helper;
 use App\Support\AbstractProtocol;
+use App\Support\SubscriptionHeaders;
 use App\Models\Server;
 
 class QuantumultX extends AbstractProtocol
@@ -38,7 +39,7 @@ class QuantumultX extends AbstractProtocol
         }
         return response(base64_encode($uri))
             ->header('content-type', 'text/plain')
-            ->header('subscription-userinfo', "upload={$user['u']}; download={$user['d']}; total={$user['transfer_enable']}; expire={$user['expired_at']}");
+            ->header('subscription-userinfo', SubscriptionHeaders::userInfo($user));
     }
 
     public static function buildShadowsocks($password, $server)

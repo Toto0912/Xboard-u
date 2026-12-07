@@ -125,7 +125,12 @@
     "copySubUrl": "複製訂閱網址",
     "scanQrCode": "掃描 QR Code 訂閱",
     "qrModalDesc": "使用支援掃碼的用戶端掃描下方 QR Code 匯入訂閱",
-    "loonProfile": "Loon 將匯入完整設定，包含節點、策略群組與規則。",
+    "loonProfile": "點擊「匯入到 Loon」後，可選擇匯入完整設定或僅匯入節點。",
+    "loonImportTitle": "匯入到 Loon",
+    "loonImportDesc": "請選擇匯入方式",
+    "loonImportProfile": "匯入完整設定",
+    "loonImportNodes": "僅匯入節點",
+    "loonImportNotice": "匯入完整設定會完全覆蓋所有設定項目（包括 規則集，Mitm，外掛等），若想保留自訂設定項目，請選擇僅匯入節點。首次使用 Loon 建議匯入完整設定",
     "importTo": "匯入到 {{client}}",
     "viewDocsBtn": "不會使用？查看使用教學"
   },

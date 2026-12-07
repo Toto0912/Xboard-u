@@ -60,7 +60,10 @@ class SubscribeTemplate extends Model
 
     public static function flushCache(string $name): void
     {
-        if ($name === 'loon') Cache::store('redis')->forget(\App\Support\LoonTemplate::CACHE_KEY);
+        if ($name === 'loon') {
+            Cache::store('redis')->forget(\App\Support\LoonTemplate::CACHE_KEY);
+            Cache::store('redis')->forget('subscribe_template:loon:remote-nodes:v2');
+        }
         Cache::store('redis')->forget('subscribe_template:v20261114:' . $name);
         Cache::store('redis')->forget(self::CACHE_PREFIX . $name);
     }

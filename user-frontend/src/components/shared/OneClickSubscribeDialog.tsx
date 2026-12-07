@@ -1,5 +1,5 @@
 import { BookOpen, Copy, ExternalLink, QrCode } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { copyToClipboard } from '@/lib/format';
+import { getLoonImportUrl, isValidSubscribeUrl } from '@/lib/loonImport';
 import { getUserSettings } from '@/lib/settings';
 
 interface OneClickSubscribeDialogProps {
@@ -20,6 +21,8 @@ interface OneClickSubscribeDialogProps {
   onOpenChange: (open: boolean) => void;
   subscribeUrl: string;
 }
+
+type DialogView = 'main' | 'qr' | 'loon';
 
 function encodeBase64Utf8(str: string): string {
   try {
@@ -32,18 +35,6 @@ function encodeBase64Utf8(str: string): string {
   }
 }
 
-function getLoonImportUrl(subscribeUrl: string): string {
-  // Preserve the spelling of existing parameters in public and reverse-proxied URLs.
-  const [address, ...fragment] = subscribeUrl.split('#');
-  const queryStart = address.indexOf('?');
-  const path = queryStart < 0 ? address : address.slice(0, queryStart);
-  const query = queryStart < 0 ? '' : address.slice(queryStart + 1);
-  const params = query.split('&').filter((param) => param && !new URLSearchParams(param).has('flag'));
-  params.push('flag=loon');
-  const profileUrl = [path + '?' + params.join('&'), ...fragment].join('#');
-  return 'loon://import?sub=' + encodeURIComponent(profileUrl);
-}
-
 export function OneClickSubscribeDialog({
   open,
   onOpenChange,
@@ -52,12 +43,40 @@ export function OneClickSubscribeDialog({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { title } = getUserSettings();
-  const [showQr, setShowQr] = useState(false);
+  const [view, setView] = useState<DialogView>('main');
+  const prevViewRef = useRef<DialogView>('main');
+  const loonTriggerRef = useRef<HTMLButtonElement>(null);
+  const loonHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const encodedUrl = encodeURIComponent(subscribeUrl);
   const encodedTitle = encodeURIComponent(title);
 
-  const validUrl = /^https?:\/\/[^\s/]+(?:[/?#][^\s]*)?$/i.test(subscribeUrl);
+  const validUrl = isValidSubscribeUrl(subscribeUrl);
+  const activeView: DialogView = validUrl ? view : 'main';
+  const loonProfileHref = getLoonImportUrl(subscribeUrl, 'profile');
+  const loonNodesHref = getLoonImportUrl(subscribeUrl, 'nodes');
+
+  useEffect(() => {
+    if (!open || !validUrl) {
+      setView('main');
+    }
+  }, [open, validUrl]);
+
+  useEffect(() => {
+    const prev = prevViewRef.current;
+    prevViewRef.current = activeView;
+    if (!open) return;
+
+    if (prev !== 'loon' && activeView === 'loon') {
+      const id = requestAnimationFrame(() => loonHeadingRef.current?.focus());
+      return () => cancelAnimationFrame(id);
+    }
+    if (prev === 'loon' && activeView === 'main') {
+      const id = requestAnimationFrame(() => loonTriggerRef.current?.focus());
+      return () => cancelAnimationFrame(id);
+    }
+  }, [activeView, open]);
+
   const clients = [
     {
       name: 'Clash / Mihomo',
@@ -87,7 +106,6 @@ export function OneClickSubscribeDialog({
       name: 'Surfboard',
       href: `surfboard:///install-config?url=${encodedUrl}&name=${encodedTitle}`,
     },
-    { name: 'Loon', href: getLoonImportUrl(subscribeUrl) },
   ];
 
   const handleCopy = async () => {
@@ -101,19 +119,31 @@ export function OneClickSubscribeDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next) setShowQr(false);
+        if (!next) setView('main');
         onOpenChange(next);
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{t('dashboard.subscribeModalTitle')}</DialogTitle>
+          <DialogTitle
+            ref={activeView === 'loon' ? loonHeadingRef : undefined}
+            tabIndex={activeView === 'loon' ? -1 : undefined}
+            className={activeView === 'loon' ? 'focus:outline-none' : undefined}
+          >
+            {activeView === 'loon'
+              ? t('dashboard.loonImportTitle')
+              : t('dashboard.subscribeModalTitle')}
+          </DialogTitle>
           <DialogDescription>
-            {showQr ? t('dashboard.qrModalDesc') : t('dashboard.subscribeModalDesc')}
+            {activeView === 'qr'
+              ? t('dashboard.qrModalDesc')
+              : activeView === 'loon'
+                ? t('dashboard.loonImportDesc')
+                : t('dashboard.subscribeModalDesc')}
           </DialogDescription>
         </DialogHeader>
 
-        {showQr && validUrl ? (
+        {activeView === 'qr' && validUrl ? (
           <div className="flex flex-col items-center gap-4 py-2">
             <QrCodeBox value={subscribeUrl} size={208} />
             <div className="flex w-full gap-2">
@@ -125,16 +155,46 @@ export function OneClickSubscribeDialog({
                 type="button"
                 variant="secondary"
                 className="flex-1"
-                onClick={() => setShowQr(false)}
+                onClick={() => setView('main')}
               >
                 {t('common.back')}
               </Button>
             </div>
           </div>
+        ) : activeView === 'loon' && validUrl && loonProfileHref && loonNodesHref ? (
+          <div className="space-y-3 py-1">
+            <div className="flex flex-col gap-2">
+              <Button type="button" className="w-full" asChild>
+                <a href={loonProfileHref}>
+                  <ExternalLink className="h-4 w-4 opacity-80" />
+                  {t('dashboard.loonImportProfile')}
+                </a>
+              </Button>
+              <Button type="button" variant="outline" className="w-full" asChild>
+                <a href={loonNodesHref}>
+                  <ExternalLink className="h-4 w-4 opacity-60" />
+                  {t('dashboard.loonImportNodes')}
+                </a>
+              </Button>
+            </div>
+
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-foreground/90 break-words">
+              {t('dashboard.loonImportNotice')}
+            </p>
+
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-full"
+              onClick={() => setView('main')}
+            >
+              {t('common.back')}
+            </Button>
+          </div>
         ) : (
           <div className="space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
-              <Button type="button" variant="outline" disabled={!validUrl} onClick={() => setShowQr(true)}>
+              <Button type="button" variant="outline" disabled={!validUrl} onClick={() => setView('qr')}>
                 <QrCode className="h-4 w-4" />
                 {t('dashboard.scanQrCode')}
               </Button>
@@ -161,6 +221,22 @@ export function OneClickSubscribeDialog({
                   {t('dashboard.importTo', { client: c.name })}
                 </Button>
               ))}
+              {validUrl ? (
+                <Button
+                  ref={loonTriggerRef}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setView('loon')}
+                >
+                  <ExternalLink className="h-3.5 w-3.5 opacity-60" />
+                  {t('dashboard.importTo', { client: 'Loon' })}
+                </Button>
+              ) : (
+                <Button type="button" variant="outline" size="sm" disabled>
+                  {t('dashboard.importTo', { client: 'Loon' })}
+                </Button>
+              )}
             </div>
 
             <p className="text-xs text-muted-foreground">{t('dashboard.loonProfile')}</p>

@@ -5,6 +5,7 @@ namespace Tests\Feature\Admin;
 use App\Http\Controllers\V1\Client\ClientController;
 use App\Models\Server;
 use App\Models\SubscribeTemplate;
+use App\Models\User;
 use App\Protocols\Clash;
 use App\Protocols\ClashMeta;
 use App\Protocols\General;
@@ -179,5 +180,157 @@ class SubscriptionCompatibilityAuditTest extends TestCase
         }
         $uri = Shadowrocket::buildTuic('pw', $this->node('tuic', ['version' => 5, 'alpn' => ['h3', 'h2']]));
         $this->assertSame('h3,h2', $this->query($uri)['alpn']);
+    }
+
+    public function test_httpupgrade_legacy_headers_host_compatibility_across_clients(): void
+    {
+        $user = User::create([
+            'uuid' => '7f894d8b-0d1c-4612-a901-b1475c06f513',
+            'token' => str_repeat('b', 32),
+            'email' => 'httpupgrade-host@example.test',
+            'password' => 'unused',
+            'group_id' => 1,
+            'u' => 0,
+            'd' => 0,
+            'transfer_enable' => 10000,
+            'expired_at' => null,
+        ]);
+
+        $cases = [
+            ['suffix' => 'new-only', 'settings' => ['path' => '/up', 'host' => 'edge.example.test'], 'expected' => 'edge.example.test'],
+            ['suffix' => 'legacy-title', 'settings' => ['path' => '/up', 'headers' => ['Host' => 'legacy.example.test']], 'expected' => 'legacy.example.test'],
+            ['suffix' => 'legacy-lower', 'settings' => ['path' => '/up', 'headers' => ['host' => 'lower.example.test']], 'expected' => 'lower.example.test'],
+            ['suffix' => 'both-prefer-new', 'settings' => ['path' => '/up', 'host' => 'preferred.example.test', 'headers' => ['Host' => 'stale.example.test']], 'expected' => 'preferred.example.test'],
+            ['suffix' => 'blank-host-fallback', 'settings' => ['path' => '/up', 'host' => '   ', 'headers' => ['host' => 'fallback.example.test']], 'expected' => 'fallback.example.test'],
+            ['suffix' => 'extra-header-filtered', 'settings' => ['path' => '/up', 'headers' => ['Host' => 'edge.example.test', 'X-Required' => 'secret']], 'expected' => null],
+        ];
+
+        $storedSettings = [];
+        foreach (['vmess', 'vless', 'trojan'] as $type) {
+            foreach ($cases as $case) {
+                $name = "{$type}-{$case['suffix']}";
+                $protocolSettings = [
+                    'network' => 'httpupgrade',
+                    'network_settings' => $case['settings'],
+                    'tls' => 1,
+                    'tls_settings' => ['server_name' => 'tls.example.test'],
+                ];
+                $server = Server::create([
+                    'name' => $name,
+                    'type' => $type,
+                    'host' => 'origin.example.test',
+                    'port' => 443,
+                    'server_port' => 443,
+                    'group_ids' => [1],
+                    'show' => true,
+                    'enabled' => true,
+                    'rate' => 1,
+                    'protocol_settings' => $protocolSettings,
+                ]);
+                $storedSettings[$server->id] = $server->fresh()->protocol_settings;
+            }
+        }
+
+        // 1. General
+        $generalBody = base64_decode($this->get("/s/{$user->token}?flag=general")->assertOk()->getContent(), true);
+        $generalLines = array_values(array_filter(preg_split('/\r?\n/', (string) $generalBody)));
+        $generalMap = [];
+        foreach ($generalLines as $line) {
+            if (str_starts_with($line, 'vmess://')) {
+                $decoded = json_decode((string) base64_decode(substr($line, strlen('vmess://')), true), true, flags: JSON_THROW_ON_ERROR);
+                $generalMap[$decoded['ps']] = $decoded;
+            } else {
+                $parts = parse_url($line);
+                $name = rawurldecode($parts['fragment'] ?? '');
+                parse_str($parts['query'] ?? '', $q);
+                $generalMap[$name] = ['host_addr' => $parts['host'] ?? null, 'q' => $q];
+            }
+        }
+
+        foreach (['vmess', 'vless', 'trojan'] as $type) {
+            $this->assertArrayNotHasKey("{$type}-extra-header-filtered", $generalMap);
+            foreach ($cases as $case) {
+                if ($case['expected'] === null) {
+                    continue;
+                }
+                $name = "{$type}-{$case['suffix']}";
+                $this->assertArrayHasKey($name, $generalMap);
+                if ($type === 'vmess') {
+                    $this->assertSame('origin.example.test', $generalMap[$name]['add']);
+                    $this->assertSame('tls.example.test', $generalMap[$name]['sni']);
+                    $this->assertSame($case['expected'], $generalMap[$name]['host']);
+                } else {
+                    $this->assertSame('origin.example.test', $generalMap[$name]['host_addr']);
+                    $this->assertSame('tls.example.test', $generalMap[$name]['q']['sni'] ?? null);
+                    $this->assertSame($case['expected'], $generalMap[$name]['q']['host'] ?? null);
+                }
+            }
+        }
+
+        // 2. Shadowrocket
+        $srBody = base64_decode($this->get("/s/{$user->token}?flag=shadowrocket")->assertOk()->getContent(), true);
+        $srLines = array_values(array_filter(preg_split('/\r?\n/', (string) $srBody)));
+        $srMap = [];
+        foreach ($srLines as $line) {
+            if (str_starts_with($line, 'STATUS=')) {
+                continue;
+            }
+            $parts = parse_url($line);
+            parse_str($parts['query'] ?? '', $q);
+            $name = isset($parts['fragment']) ? rawurldecode($parts['fragment']) : ($q['remark'] ?? '');
+            $userinfo = $parts['user'] ?? (isset($parts['host']) ? (string) base64_decode($parts['host'], true) : '');
+            $srMap[$name] = ['host_addr' => $parts['host'] ?? null, 'userinfo' => $userinfo, 'q' => $q];
+        }
+
+        foreach (['vmess', 'vless', 'trojan'] as $type) {
+            $this->assertArrayNotHasKey("{$type}-extra-header-filtered", $srMap);
+            foreach ($cases as $case) {
+                if ($case['expected'] === null) {
+                    continue;
+                }
+                $name = "{$type}-{$case['suffix']}";
+                $this->assertArrayHasKey($name, $srMap);
+                $this->assertSame($case['expected'], $srMap[$name]['q']['obfsParam'] ?? null);
+                if ($type === 'trojan') {
+                    $this->assertSame('origin.example.test', $srMap[$name]['host_addr']);
+                    $this->assertSame('tls.example.test', $srMap[$name]['q']['peer'] ?? null);
+                } else {
+                    $this->assertStringContainsString('@origin.example.test:443', $srMap[$name]['userinfo']);
+                    $this->assertSame('tls.example.test', $srMap[$name]['q']['peer'] ?? null);
+                }
+            }
+        }
+
+        // 3. ClashMeta
+        $metaYaml = $this->get("/s/{$user->token}?flag=meta")->assertOk()->getContent();
+        $metaConfig = Yaml::parse($metaYaml);
+        $metaMap = array_column($metaConfig['proxies'], null, 'name');
+
+        foreach (['vmess', 'vless', 'trojan'] as $type) {
+            $this->assertArrayNotHasKey("{$type}-extra-header-filtered", $metaMap);
+            foreach ($cases as $case) {
+                if ($case['expected'] === null) {
+                    continue;
+                }
+                $name = "{$type}-{$case['suffix']}";
+                $this->assertArrayHasKey($name, $metaMap);
+                $this->assertSame('origin.example.test', $metaMap[$name]['server']);
+                $this->assertSame('ws', $metaMap[$name]['network']);
+                $this->assertTrue($metaMap[$name]['ws-opts']['v2ray-http-upgrade']);
+                $this->assertSame($case['expected'], $metaMap[$name]['ws-opts']['headers']['Host'] ?? null);
+                $sniKey = $type === 'trojan' ? 'sni' : 'servername';
+                $this->assertSame('tls.example.test', $metaMap[$name][$sniKey] ?? null);
+            }
+        }
+
+        // 4. Loon node-list sanity check + DB immutability
+        $loonBody = base64_decode($this->get("/s/{$user->token}?flag=loon&loon_nodes=1")->assertOk()->getContent(), true);
+        $this->assertStringNotContainsString('extra-header-filtered', (string) $loonBody);
+        $this->assertStringContainsString('vmess-legacy-lower', (string) $loonBody);
+        $this->assertStringContainsString('host=lower.example.test', (string) $loonBody);
+
+        foreach ($storedSettings as $serverId => $original) {
+            $this->assertSame($original, Server::findOrFail($serverId)->protocol_settings);
+        }
     }
 }
