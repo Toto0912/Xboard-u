@@ -4,45 +4,21 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CouponGenerate;
-use App\Http\Requests\Admin\CouponSave;
 use App\Models\Coupon;
+use App\Support\AdminListQuery;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class CouponController extends Controller
 {
-    private function applyFiltersAndSorts(Request $request, $builder)
-    {
-        \App\Support\AdminListQuery::validate($request, 'id name code type value limit_use limit_use_with_user started_at ended_at created_at updated_at');
-        if ($request->has('filter')) {
-            collect($request->input('filter'))->each(function ($filter) use ($builder) {
-                $key = $filter['id'];
-                $value = $filter['value'];
-                $builder->where(function ($query) use ($key, $value) {
-                    if (is_array($value)) {
-                        $query->whereIn($key, $value);
-                    } else {
-                        $query->where($key, 'like', "%{$value}%");
-                    }
-                });
-            });
-        }
-
-        if ($request->has('sort')) {
-            collect($request->input('sort'))->each(function ($sort) use ($builder) {
-                $key = $sort['id'];
-                $value = filter_var($sort['desc'], FILTER_VALIDATE_BOOLEAN) ? 'DESC' : 'ASC';
-                $builder->orderBy($key, $value);
-            });
-        }
-    }
     public function fetch(Request $request)
     {
         $current = $request->input('current', 1);
         $pageSize = $request->input('pageSize', 10);
         $builder = Coupon::query();
-        $this->applyFiltersAndSorts($request, $builder);
+        AdminListQuery::applySimple($request, $builder,
+            'id name code type value limit_use limit_use_with_user started_at ended_at created_at updated_at');
         $coupons = $builder
             ->orderBy('created_at', 'desc')
             ->paginate($pageSize, ["*"], 'page', $current);

@@ -22,7 +22,7 @@ export default defineConfig(({ command, mode }) => {
         output: {
           manualChunks: {
             react: ['react', 'react-dom', 'react-router-dom'],
-            query: ['@tanstack/react-query', '@tanstack/react-table'],
+            query: ['@tanstack/react-query'],
             radix: [
               '@radix-ui/react-checkbox',
               '@radix-ui/react-collapsible',
@@ -30,7 +30,6 @@ export default defineConfig(({ command, mode }) => {
               '@radix-ui/react-dropdown-menu',
               '@radix-ui/react-label',
               '@radix-ui/react-select',
-              '@radix-ui/react-separator',
               '@radix-ui/react-slot',
               '@radix-ui/react-switch',
               '@radix-ui/react-tabs',

@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Exceptions\ApiException;
 use App\Models\Coupon;
 use App\Models\Order;
-use Illuminate\Support\Facades\DB;
 
 class CouponService
 {

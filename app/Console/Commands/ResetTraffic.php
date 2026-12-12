@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Models\TrafficResetLog;
 use App\Services\TrafficResetService;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 
 class ResetTraffic extends Command
@@ -34,7 +35,7 @@ class ResetTraffic extends Command
     }
 
     try {
-      $result = $fixNull ? $this->performFix() : ($force ? $this->performForce() : $this->performReset());
+      $result = ($fixNull || $force) ? $this->recalculate($fixNull) : $this->performReset();
       $this->displayResults($result, $fixNull || $force);
       return self::SUCCESS;
 
@@ -81,8 +82,6 @@ class ResetTraffic extends Command
     }
   }
 
-
-
   private function displayExecutionResults(array $result): void
   {
     $this->info("📊 执行结果统计:");
@@ -103,187 +102,85 @@ class ResetTraffic extends Command
     }
   }
 
+  private function eligibleUsers(int $now): Builder
+  {
+    return User::whereNotNull('plan_id')
+      ->where('banned', 0)
+      ->where(function ($query) use ($now) {
+        $query->where('expired_at', '>', $now)->orWhereNull('expired_at');
+      });
+  }
+
   private function performReset(): array
   {
     $startTime = microtime(true);
-    $totalResetCount = 0;
-    $errors = [];
+    $now = time();
+    $query = $this->eligibleUsers($now)->where('next_reset_at', '<=', $now);
+    $total = $query->count();
+    $processed = $reset = $errors = 0;
 
-    $users = $this->getResetQuery()->get();
-
-    if ($users->isEmpty()) {
+    if ($total === 0) {
       $this->info("😴 当前没有需要重置的用户");
-      return [
-        'total_processed' => 0,
-        'total_reset' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
+    } else {
+      $this->info("找到 {$total} 个需要重置的用户");
+      // Each reset changes the predicate. Advance by primary key, not offset.
+      foreach ($query->lazyById(200) as $user) {
+        $processed++;
+        try {
+          $reset += (int) $this->trafficResetService->checkAndReset($user, TrafficResetLog::SOURCE_CRON);
+        } catch (\Exception $e) {
+          $errors++;
+          Log::error('用户流量重置失败', ['user_id' => $user->id, 'error' => $e->getMessage()]);
+        }
+      }
     }
 
-    $this->info("找到 {$users->count()} 个需要重置的用户");
+    return [
+      'total_processed' => $processed,
+      'total_reset' => $reset,
+      'error_count' => $errors,
+      'duration' => round(microtime(true) - $startTime, 2),
+    ];
+  }
 
+  private function recalculate(bool $onlyMissing): array
+  {
+    $startTime = microtime(true);
+    $query = $this->eligibleUsers(time())->with('plan:id,name,reset_traffic_method');
+    if ($onlyMissing) {
+      $query->whereNull('next_reset_at');
+    }
+    $users = $query->get();
+    $total = $users->count();
+    if (!$total) {
+      $this->info($onlyMissing ? "✅ 没有发现next_reset_at为null的用户" : "✅ 没有发现需要处理的用户");
+    } else {
+      $this->info($onlyMissing
+        ? "🔧 发现 {$total} 个next_reset_at为null的用户，开始修正..."
+        : "⚡ 发现 {$total} 个用户，开始重新计算重置时间...");
+    }
+
+    $fixed = $errors = 0;
     foreach ($users as $user) {
       try {
-        $totalResetCount += (int) $this->trafficResetService->checkAndReset($user, TrafficResetLog::SOURCE_CRON);
-      } catch (\Exception $e) {
-        $errors[] = [
-          'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('用户流量重置失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
-        ]);
-      }
-    }
-
-    return [
-      'total_processed' => $users->count(),
-      'total_reset' => $totalResetCount,
-      'error_count' => count($errors),
-      'duration' => round(microtime(true) - $startTime, 2),
-    ];
-  }
-
-  private function performFix(): array
-  {
-    $startTime = microtime(true);
-    $nullUsers = $this->getNullResetTimeUsers();
-
-    if ($nullUsers->isEmpty()) {
-      $this->info("✅ 没有发现next_reset_at为null的用户");
-      return [
-        'total_found' => 0,
-        'total_fixed' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
-    }
-
-    $this->info("🔧 发现 {$nullUsers->count()} 个next_reset_at为null的用户，开始修正...");
-
-    $fixedCount = 0;
-    $errors = [];
-
-    foreach ($nullUsers as $user) {
-      try {
-        $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-        if ($nextResetTime) {
-          $user->next_reset_at = $nextResetTime->timestamp;
+        $next = $this->trafficResetService->calculateNextResetTime($user);
+        if ($next) {
+          $user->next_reset_at = $next->timestamp;
           $user->save();
-          $fixedCount++;
+          $fixed++;
         }
       } catch (\Exception $e) {
-        $errors[] = [
-          'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('修正用户next_reset_at失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
-        ]);
+        $errors++;
+        Log::error($onlyMissing ? '修正用户next_reset_at失败' : '强制重新计算用户next_reset_at失败',
+          ['user_id' => $user->id, 'error' => $e->getMessage()]);
       }
     }
 
     return [
-      'total_found' => $nullUsers->count(),
-      'total_fixed' => $fixedCount,
-      'error_count' => count($errors),
+      'total_found' => $total,
+      'total_fixed' => $fixed,
+      'error_count' => $errors,
       'duration' => round(microtime(true) - $startTime, 2),
     ];
   }
-
-  private function performForce(): array
-  {
-    $startTime = microtime(true);
-    $allUsers = $this->getAllUsers();
-
-    if ($allUsers->isEmpty()) {
-      $this->info("✅ 没有发现需要处理的用户");
-      return [
-        'total_found' => 0,
-        'total_fixed' => 0,
-        'error_count' => 0,
-        'duration' => round(microtime(true) - $startTime, 2),
-      ];
-    }
-
-    $this->info("⚡ 发现 {$allUsers->count()} 个用户，开始重新计算重置时间...");
-
-    $fixedCount = 0;
-    $errors = [];
-
-    foreach ($allUsers as $user) {
-      try {
-        $nextResetTime = $this->trafficResetService->calculateNextResetTime($user);
-        if ($nextResetTime) {
-          $user->next_reset_at = $nextResetTime->timestamp;
-          $user->save();
-          $fixedCount++;
-        }
-      } catch (\Exception $e) {
-        $errors[] = [
-          'user_id' => $user->id,
-          'email' => $user->email,
-          'error' => $e->getMessage(),
-        ];
-        Log::error('强制重新计算用户next_reset_at失败', [
-          'user_id' => $user->id,
-          'error' => $e->getMessage(),
-        ]);
-      }
-    }
-
-    return [
-      'total_found' => $allUsers->count(),
-      'total_fixed' => $fixedCount,
-      'error_count' => count($errors),
-      'duration' => round(microtime(true) - $startTime, 2),
-    ];
-  }
-
-
-
-  private function getResetQuery()
-  {
-    return User::where('next_reset_at', '<=', time())
-      ->whereNotNull('next_reset_at')
-      ->where(function ($query) {
-        $query->where('expired_at', '>', time())
-          ->orWhereNull('expired_at');
-      })
-      ->where('banned', 0)
-      ->whereNotNull('plan_id');
-  }
-
-
-
-  private function getNullResetTimeUsers()
-  {
-    return User::whereNull('next_reset_at')
-      ->whereNotNull('plan_id')
-      ->where(function ($query) {
-        $query->where('expired_at', '>', time())
-          ->orWhereNull('expired_at');
-      })
-      ->where('banned', 0)
-      ->with('plan:id,name,reset_traffic_method')
-      ->get();
-  }
-
-  private function getAllUsers()
-  {
-    return User::whereNotNull('plan_id')
-      ->where(function ($query) {
-        $query->where('expired_at', '>', time())
-          ->orWhereNull('expired_at');
-      })
-      ->where('banned', 0)
-      ->with('plan:id,name,reset_traffic_method')
-      ->get();
-  }
-
 }

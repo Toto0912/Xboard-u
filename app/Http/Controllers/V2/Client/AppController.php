@@ -3,10 +3,8 @@
 namespace App\Http\Controllers\V2\Client;
 
 use App\Http\Controllers\Controller;
-use App\Services\ServerService;
-use App\Services\UserService;
+use App\Support\ClientVersion;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\File;
 use Symfony\Component\Yaml\Yaml;
 
 class AppController extends Controller
@@ -123,31 +121,6 @@ class AppController extends Controller
 
     public function getVersion(Request $request)
     {
-        if (
-            strpos($request->header('user-agent'), 'tidalab/4.0.0') !== false
-            || strpos($request->header('user-agent'), 'tunnelab/4.0.0') !== false
-        ) {
-            if (strpos($request->header('user-agent'), 'Win64') !== false) {
-                $data = [
-                    'version' => admin_setting('windows_version'),
-                    'download_url' => admin_setting('windows_download_url')
-                ];
-            } else {
-                $data = [
-                    'version' => admin_setting('macos_version'),
-                    'download_url' => admin_setting('macos_download_url')
-                ];
-            }
-        } else {
-            $data = [
-                'windows_version' => admin_setting('windows_version'),
-                'windows_download_url' => admin_setting('windows_download_url'),
-                'macos_version' => admin_setting('macos_version'),
-                'macos_download_url' => admin_setting('macos_download_url'),
-                'android_version' => admin_setting('android_version'),
-                'android_download_url' => admin_setting('android_download_url')
-            ];
-        }
-        return $this->success($data);
+        return $this->success(ClientVersion::forUserAgent((string) $request->userAgent()));
     }
 }

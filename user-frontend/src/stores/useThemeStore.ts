@@ -43,10 +43,9 @@ function getInitialTheme(): ThemeMode {
 interface ThemeState {
   mode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
-  toggleLightDark: () => void;
 }
 
-export const useThemeStore = create<ThemeState>((set, get) => ({
+export const useThemeStore = create<ThemeState>((set) => ({
   mode: getInitialTheme(),
   setMode: (mode) => {
     try {
@@ -56,9 +55,5 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     }
     applyTheme(mode);
     set({ mode });
-  },
-  toggleLightDark: () => {
-    const isDark = resolveDark(get().mode);
-    get().setMode(isDark ? 'light' : 'dark');
   },
 }));

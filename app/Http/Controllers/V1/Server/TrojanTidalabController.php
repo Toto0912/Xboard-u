@@ -2,11 +2,8 @@
 
 namespace App\Http\Controllers\V1\Server;
 
-use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
-use App\Models\ServerTrojan;
 use App\Services\ServerService;
-use App\Services\UserService;
 use App\Utils\CacheKey;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;

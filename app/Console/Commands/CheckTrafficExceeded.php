@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Server;
 use App\Models\User;
 use App\Services\NodeSyncService;
 use Illuminate\Console\Command;

@@ -51,32 +51,26 @@ class StatisticalService
             $startAt = strtotime(date('Y-m-d'));
             $endAt = strtotime('+1 day', $startAt);
         }
-        $data = [];
-        $data['order_count'] = Order::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->count();
-        $data['order_total'] = Order::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->sum('total_amount');
-        $data['paid_count'] = Order::where('paid_at', '>=', $startAt)
-            ->where('paid_at', '<', $endAt)
+        $orders = Order::where('created_at', '>=', $startAt)->where('created_at', '<', $endAt)
+            ->selectRaw('COUNT(*) as quantity, SUM(total_amount) as amount')->toBase()->first();
+        $paid = Order::where('paid_at', '>=', $startAt)->where('paid_at', '<', $endAt)
             ->whereNotIn('status', [0, 2])
-            ->count();
-        $data['paid_total'] = Order::where('paid_at', '>=', $startAt)
-            ->where('paid_at', '<', $endAt)
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-        $commissionLogBuilder = CommissionLog::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt);
-        $data['commission_count'] = $commissionLogBuilder->count();
-        $data['commission_total'] = $commissionLogBuilder->sum('get_amount');
-        $data['register_count'] = User::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->count();
-        $data['invite_count'] = User::where('created_at', '>=', $startAt)
-            ->where('created_at', '<', $endAt)
-            ->whereNotNull('invite_user_id')
-            ->count();
+            ->selectRaw('COUNT(*) as quantity, SUM(total_amount) as amount')->toBase()->first();
+        $commission = CommissionLog::where('created_at', '>=', $startAt)->where('created_at', '<', $endAt)
+            ->selectRaw('COUNT(*) as quantity, SUM(get_amount) as amount')->toBase()->first();
+        $users = User::where('created_at', '>=', $startAt)->where('created_at', '<', $endAt)
+            ->selectRaw('COUNT(*) as registrations, COUNT(invite_user_id) as invitations')->toBase()->first();
+
+        $data = [
+            'order_count' => (int) $orders->quantity,
+            'order_total' => $orders->amount ?: 0,
+            'paid_count' => (int) $paid->quantity,
+            'paid_total' => $paid->amount ?: 0,
+            'commission_count' => (int) $commission->quantity,
+            'commission_total' => $commission->amount ?: 0,
+            'register_count' => (int) $users->registrations,
+            'invite_count' => (int) $users->invitations,
+        ];
         $data['transfer_used_total'] = StatServer::where('created_at', '>=', $startAt)
             ->where('created_at', '<', $endAt)
             ->select(DB::raw('SUM(u) + SUM(d) as total'))
@@ -209,34 +203,16 @@ class StatisticalService
 
     public function getStatRecord($type)
     {
-        switch ($type) {
-            case "paid_total": {
-                return Stat::select([
-                    '*',
-                    DB::raw('paid_total / 100.0 as paid_total')
-                ])
-                    ->where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-            case "commission_total": {
-                return Stat::select([
-                    '*',
-                    DB::raw('commission_total / 100.0 as commission_total')
-                ])
-                    ->where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-            case "register_count": {
-                return Stat::where('record_at', '>=', $this->startAt)
-                    ->where('record_at', '<', $this->endAt)
-                    ->orderBy('record_at', 'ASC')
-                    ->get();
-            }
-        }
+        $query = match ($type) {
+            'paid_total' => Stat::selectRaw('*, paid_total / 100.0 as paid_total'),
+            'commission_total' => Stat::selectRaw('*, commission_total / 100.0 as commission_total'),
+            'register_count' => Stat::query(),
+            default => null,
+        };
+        return $query?->where('record_at', '>=', $this->startAt)
+            ->where('record_at', '<', $this->endAt)
+            ->orderBy('record_at')
+            ->get();
     }
 
     public function getRanking($type, $limit = 20)

@@ -2,11 +2,9 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Plan;
 use App\Utils\Helper;
 use Illuminate\Console\Command;
 use App\Models\User;
-use Illuminate\Support\Facades\DB;
 
 class ResetUser extends Command
 {
@@ -24,16 +22,6 @@ class ResetUser extends Command
      * @var string
      */
     protected $description = '重置所有用户信息';
-
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
 
     /**
      * Execute the console command.

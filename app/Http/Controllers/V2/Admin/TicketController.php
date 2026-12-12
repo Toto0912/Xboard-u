@@ -6,36 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Ticket;
 use App\Models\User;
 use App\Services\TicketService;
+use App\Support\AdminListQuery;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;
 
 class TicketController extends Controller
 {
-    private function applyFiltersAndSorts(Request $request, $builder)
-    {
-        \App\Support\AdminListQuery::validate($request, 'id user_id subject level reply_status status created_at updated_at');
-        if ($request->has('filter')) {
-            collect($request->input('filter'))->each(function ($filter) use ($builder) {
-                $key = $filter['id'];
-                $value = $filter['value'];
-                $builder->where(function ($query) use ($key, $value) {
-                    if (is_array($value)) {
-                        $query->whereIn($key, $value);
-                    } else {
-                        $query->where($key, 'like', "%{$value}%");
-                    }
-                });
-            });
-        }
-
-        if ($request->has('sort')) {
-            collect($request->input('sort'))->each(function ($sort) use ($builder) {
-                $key = $sort['id'];
-                $value = filter_var($sort['desc'], FILTER_VALIDATE_BOOLEAN) ? 'DESC' : 'ASC';
-                $builder->orderBy($key, $value);
-            });
-        }
-    }
     public function fetch(Request $request)
     {
         if ($request->input('id')) {
@@ -84,7 +60,8 @@ class TicketController extends Controller
                 });
             });
 
-        $this->applyFiltersAndSorts($request, $ticketModel);
+        AdminListQuery::applySimple($request, $ticketModel,
+            'id user_id subject level reply_status status created_at updated_at');
         $tickets = $ticketModel
             ->latest('updated_at')
             ->paginate(

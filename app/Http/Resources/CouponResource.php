@@ -2,8 +2,6 @@
 
 namespace App\Http\Resources;
 
-use App\Models\Coupon;
-use App\Services\CouponService;
 use App\Services\PlanService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;

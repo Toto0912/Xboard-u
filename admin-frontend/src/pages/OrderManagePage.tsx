@@ -25,7 +25,8 @@ import {
   updateOrderCommission,
   type OrderFilter,
 } from '@/api/order';
-import { fetchPlans, LEGACY_PERIOD_KEYS, LEGACY_PERIOD_MAP } from '@/api/plan';
+import { fetchPlans } from '@/api/plan';
+import { AssignOrderFields, initialAssignment } from '@/components/order/AssignOrderFields';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { DataTablePagination } from '@/components/shared/DataTablePagination';
 import { Badge } from '@/components/ui/badge';
@@ -55,7 +56,6 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
-import { getPanelSettings } from '@/lib/settings';
 import { formatCurrency, formatTimestamp, parseCents } from '@/lib/format';
 
 const ORDER_STATUS_BADGE: Record<number, string> = {
@@ -92,9 +92,7 @@ export default function OrderManagePage() {
 
   const [assignOpen, setAssignOpen] = useState(false);
   const [assignEmail, setAssignEmail] = useState('');
-  const [assignPlanId, setAssignPlanId] = useState('');
-  const [assignPeriod, setAssignPeriod] = useState('month_price');
-  const [assignAmountYuan, setAssignAmountYuan] = useState('');
+  const [assignment, setAssignment] = useState(() => initialAssignment());
 
   const [detailOrderId, setDetailOrderId] = useState<number | null>(null);
   const [confirmPaidTradeNo, setConfirmPaidTradeNo] = useState<string | null>(null);
@@ -210,24 +208,11 @@ export default function OrderManagePage() {
     }
   };
 
-  const handlePlanOrPeriodChange = (nextPlanId: string, nextPeriod: string) => {
-    setAssignPlanId(nextPlanId);
-    setAssignPeriod(nextPeriod);
-    const plan = (plansQuery.data ?? []).find((p) => String(p.id) === nextPlanId);
-    if (!plan?.prices) return;
-    const newPeriodKey = Object.entries(LEGACY_PERIOD_MAP).find(
-      ([, legacy]) => legacy === nextPeriod,
-    )?.[0];
-    if (newPeriodKey && plan.prices[newPeriodKey as keyof typeof plan.prices] != null) {
-      setAssignAmountYuan(String(plan.prices[newPeriodKey as keyof typeof plan.prices]));
-    }
-  };
-
   const handleAssignSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const email = assignEmail.trim();
-    const pid = Number(assignPlanId);
-    const cents = parseCents(assignAmountYuan);
+    const pid = Number(assignment.planId);
+    const cents = parseCents(assignment.amountYuan);
     if (!email || !pid || cents === null || cents < 0) {
       toast.error(t('order.assignValidationError'));
       return;
@@ -235,7 +220,7 @@ export default function OrderManagePage() {
     assignMutation.mutate({
       email,
       plan_id: pid,
-      period: assignPeriod,
+      period: assignment.period,
       total_amount: cents,
     });
   };
@@ -260,9 +245,7 @@ export default function OrderManagePage() {
           size="sm"
           onClick={() => {
             setAssignEmail('');
-            setAssignPlanId(plansQuery.data?.[0] ? String(plansQuery.data[0].id) : '');
-            setAssignPeriod('month_price');
-            setAssignAmountYuan('');
+            setAssignment(initialAssignment(plansQuery.data));
             setAssignOpen(true);
           }}
         >
@@ -597,61 +580,12 @@ export default function OrderManagePage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('order.plan')}</Label>
-              <Select
-                value={assignPlanId}
-                onValueChange={(v) => handlePlanOrPeriodChange(v, assignPeriod)}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={t('order.selectPlan')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {(plansQuery.data ?? []).map((p) => (
-                    <SelectItem key={p.id} value={String(p.id)}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('order.period')}</Label>
-              <Select
-                value={assignPeriod}
-                onValueChange={(v) => handlePlanOrPeriodChange(assignPlanId, v)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {LEGACY_PERIOD_KEYS.map((p) => (
-                    <SelectItem key={p} value={p}>
-                      {t(`order.periods.${p}`, { defaultValue: p })}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs">{t('order.amount')}</Label>
-              <div className="relative flex items-center">
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  className="pr-12 font-mono text-xs"
-                  value={assignAmountYuan}
-                  onChange={(e) => setAssignAmountYuan(e.target.value)}
-                  placeholder="0.00"
-                />
-                <span className="pointer-events-none absolute right-3 text-xs text-muted-foreground">
-                  {getPanelSettings().currency}
-                </span>
-              </div>
-            </div>
+            <AssignOrderFields
+              plans={plansQuery.data ?? []}
+              value={assignment}
+              onChange={setAssignment}
+              amountPlaceholder="0.00"
+            />
 
             <div className="flex justify-end gap-2 pt-2">
               <Button

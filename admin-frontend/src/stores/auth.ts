@@ -5,7 +5,6 @@ interface AuthState {
   token: string | null;
   setToken: (token: string, remember?: boolean) => void;
   logout: () => void;
-  syncFromStorage: () => void;
 }
 
 const SESSION_FALLBACK_TTL_SECONDS = 60 * 60 * 24;
@@ -19,8 +18,5 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: () => {
     removeStoredToken();
     set({ token: null });
-  },
-  syncFromStorage: () => {
-    set({ token: getStoredToken() });
   },
 }));

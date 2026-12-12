@@ -3,7 +3,6 @@ import { adminApiRequest } from '@/lib/api';
 export const TICKET_STATUS_OPEN = 0;
 export const TICKET_STATUS_CLOSED = 1;
 
-export const TICKET_REPLY_PENDING = 0;
 export const TICKET_REPLY_REPLIED = 1;
 
 export interface TicketUserInfo {

@@ -11,6 +11,7 @@ use App\Models\StatServer;
 use App\Models\StatUser;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Services\ServerService;
 use App\Services\StatisticalService;
 use Illuminate\Http\Request;
 
@@ -34,36 +35,40 @@ class StatController extends Controller
         return $this->success($this->service->getRanking($data['type'], (int) ($data['limit'] ?? 20)));
     }
 
+    private function trafficTotals(?int $start, int $now): array
+    {
+        $query = StatServer::query();
+        if ($start !== null) {
+            $query->where('record_at', '>=', $start)->where('record_at', '<', $now);
+        }
+        $totals = $query->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')->first();
+        return [
+            'upload' => $totals->upload ?? 0,
+            'download' => $totals->download ?? 0,
+            'total' => $totals->total ?? 0,
+        ];
+    }
+
+    private function overview(int $todayStart, int $monthStart): array
+    {
+        $now = time();
+        $online = User::where('t', '>=', $now - 600)
+            ->selectRaw('COUNT(*) as online_users, SUM(online_count) as devices')
+            ->toBase()->first();
+
+        return [
+            'onlineNodes' => ServerService::countOnlineServers(),
+            'onlineDevices' => $online->devices ?: 0,
+            'onlineUsers' => (int) $online->online_users,
+            'todayTraffic' => $this->trafficTotals($todayStart, $now),
+            'monthTraffic' => $this->trafficTotals($monthStart, $now),
+            'totalTraffic' => $this->trafficTotals(null, $now),
+        ];
+    }
+
     public function getOverride(Request $request)
     {
-        // 获取在线节点数
-        $onlineNodes = Server::all()->filter(function ($server) {
-            return !!$server->is_online;
-        })->count();
-        // 获取在线设备数和在线用户数
-        $onlineDevices = User::where('t', '>=', time() - 600)
-            ->sum('online_count');
-        $onlineUsers = User::where('t', '>=', time() - 600)
-            ->count();
-
-        // 获取今日流量统计
-        $todayStart = strtotime('today');
-        $todayTraffic = StatServer::where('record_at', '>=', $todayStart)
-            ->where('record_at', '<', time())
-            ->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
-
-        // 获取本月流量统计
-        $monthStart = strtotime(date('Y-m-1'));
-        $monthTraffic = StatServer::where('record_at', '>=', $monthStart)
-            ->where('record_at', '<', time())
-            ->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
-
-        // 获取总流量统计
-        $totalTraffic = StatServer::selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
-
+        $summary = $this->overview(strtotime('today'), strtotime(date('Y-m-1')));
         return [
             'data' => [
                 'month_income' => Order::where('created_at', '>=', strtotime(date('Y-m-1')))
@@ -95,24 +100,12 @@ class StatController extends Controller
                     ->where('created_at', '<', strtotime(date('Y-m-1')))
                     ->sum('get_amount'),
                 // 新增统计数据
-                'online_nodes' => $onlineNodes,
-                'online_devices' => $onlineDevices,
-                'online_users' => $onlineUsers,
-                'today_traffic' => [
-                    'upload' => $todayTraffic->upload ?? 0,
-                    'download' => $todayTraffic->download ?? 0,
-                    'total' => $todayTraffic->total ?? 0
-                ],
-                'month_traffic' => [
-                    'upload' => $monthTraffic->upload ?? 0,
-                    'download' => $monthTraffic->download ?? 0,
-                    'total' => $monthTraffic->total ?? 0
-                ],
-                'total_traffic' => [
-                    'upload' => $totalTraffic->upload ?? 0,
-                    'download' => $totalTraffic->download ?? 0,
-                    'total' => $totalTraffic->total ?? 0
-                ]
+                'online_nodes' => $summary['onlineNodes'],
+                'online_devices' => $summary['onlineDevices'],
+                'online_users' => $summary['onlineUsers'],
+                'today_traffic' => $summary['todayTraffic'],
+                'month_traffic' => $summary['monthTraffic'],
+                'total_traffic' => $summary['totalTraffic']
             ]
         ];
     }
@@ -287,32 +280,7 @@ class StatController extends Controller
         $todayStart = strtotime('today');
         $yesterdayStart = strtotime('-1 day', $todayStart);
 
-        // 获取在线节点数
-        $onlineNodes = Server::all()->filter(function ($server) {
-            return !!$server->is_online;
-        })->count();
-
-        // 获取在线设备数和在线用户数
-        $onlineDevices = User::where('t', '>=', time() - 600)
-            ->sum('online_count');
-        $onlineUsers = User::where('t', '>=', time() - 600)
-            ->count();
-
-        // 获取今日流量统计
-        $todayTraffic = StatServer::where('record_at', '>=', $todayStart)
-            ->where('record_at', '<', time())
-            ->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
-
-        // 获取本月流量统计
-        $monthTraffic = StatServer::where('record_at', '>=', $currentMonthStart)
-            ->where('record_at', '<', time())
-            ->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
-
-        // 获取总流量统计
-        $totalTraffic = StatServer::selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')
-            ->first();
+        $summary = $this->overview($todayStart, $currentMonthStart);
 
         // Today's income
         $todayIncome = Order::where('created_at', '>=', $todayStart)
@@ -414,31 +382,19 @@ class StatController extends Controller
                 'totalUsers' => $totalUsers,
                 'activeUsers' => $activeUsers,
                 'userGrowth' => $userGrowth,
-                'onlineUsers' => $onlineUsers,
-                'onlineDevices' => $onlineDevices,
+                'onlineUsers' => $summary['onlineUsers'],
+                'onlineDevices' => $summary['onlineDevices'],
 
                 // 工单相关
                 'ticketPendingTotal' => $ticketPendingTotal,
 
                 // 节点相关
-                'onlineNodes' => $onlineNodes,
+                'onlineNodes' => $summary['onlineNodes'],
 
                 // 流量统计
-                'todayTraffic' => [
-                    'upload' => $todayTraffic->upload ?? 0,
-                    'download' => $todayTraffic->download ?? 0,
-                    'total' => $todayTraffic->total ?? 0
-                ],
-                'monthTraffic' => [
-                    'upload' => $monthTraffic->upload ?? 0,
-                    'download' => $monthTraffic->download ?? 0,
-                    'total' => $monthTraffic->total ?? 0
-                ],
-                'totalTraffic' => [
-                    'upload' => $totalTraffic->upload ?? 0,
-                    'download' => $totalTraffic->download ?? 0,
-                    'total' => $totalTraffic->total ?? 0
-                ]
+                'todayTraffic' => $summary['todayTraffic'],
+                'monthTraffic' => $summary['monthTraffic'],
+                'totalTraffic' => $summary['totalTraffic']
             ]
         ];
     }

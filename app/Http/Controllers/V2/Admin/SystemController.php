@@ -13,7 +13,6 @@ use Laravel\Horizon\Contracts\MetricsRepository;
 use Laravel\Horizon\Contracts\SupervisorRepository;
 use Laravel\Horizon\Contracts\WorkloadRepository;
 use Laravel\Horizon\WaitTimeCalculator;
-use App\Helpers\ResponseEnum;
 
 class SystemController extends Controller
 {

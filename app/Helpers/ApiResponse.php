@@ -6,7 +6,6 @@ use App\Helpers\ResponseEnum;
 use App\Exceptions\BusinessException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
-use Illuminate\Support\Collection;
 
 trait ApiResponse
 {

@@ -26,16 +26,6 @@ class CheckCommission extends Command
     protected $description = '返佣服务';
 
     /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
-
-    /**
      * Execute the console command.
      *
      * @return mixed

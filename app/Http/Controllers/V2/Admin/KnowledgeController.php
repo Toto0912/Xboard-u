@@ -5,7 +5,6 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\KnowledgeSave;
-use App\Http\Requests\Admin\KnowledgeSort;
 use App\Models\Knowledge;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;

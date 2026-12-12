@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Ticket;
 use App\Models\User;
 use Illuminate\Console\Command;
 
@@ -21,16 +20,6 @@ class ClearUser extends Command
      * @var string
      */
     protected $description = '清理用户';
-
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
 
     /**
      * Execute the console command.

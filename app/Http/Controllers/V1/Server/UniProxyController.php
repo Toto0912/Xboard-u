@@ -7,7 +7,6 @@ use App\Services\DeviceStateService;
 use App\Services\ServerService;
 use App\Support\PanelDnsRoute;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Http\JsonResponse;
 
 class UniProxyController extends Controller

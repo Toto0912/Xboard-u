@@ -3,7 +3,6 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 class XboardRollback extends Command
 {
@@ -20,16 +19,6 @@ class XboardRollback extends Command
      * @var string
      */
     protected $description = 'xboard 回滚';
-
-    /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
 
     /**
      * Execute the console command.

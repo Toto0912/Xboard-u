@@ -4,7 +4,6 @@ namespace App\Protocols;
 
 use Symfony\Component\Yaml\Yaml;
 use App\Utils\Helper;
-use Illuminate\Support\Facades\File;
 use App\Support\AbstractProtocol;
 use App\Support\ClashProxyGroups;
 use App\Support\ClashTemplate;

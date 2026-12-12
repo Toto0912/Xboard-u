@@ -3,15 +3,17 @@
 namespace App\Protocols;
 
 use App\Models\Server;
-use Illuminate\Support\Facades\File;
 use Symfony\Component\Yaml\Yaml;
 use App\Support\AbstractProtocol;
+use App\Support\BuildsClashProxies;
 use App\Support\ClashProxyGroups;
 use App\Support\ClashTemplate;
 use App\Support\SubscriptionHeaders;
 
 class Clash extends AbstractProtocol
 {
+    use BuildsClashProxies;
+
     public $flags = ['clash'];
     const CUSTOM_TEMPLATE_FILE = 'resources/rules/custom.clash.yaml';
     const DEFAULT_TEMPLATE_FILE = 'resources/rules/default.clash.yaml';
@@ -248,49 +250,6 @@ class Clash extends AbstractProtocol
                 $array['network'] = 'tcp';
                 break;
         }
-        return $array;
-    }
-
-    public static function buildSocks5($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $array = [];
-        $array['name'] = $server['name'];
-        $array['type'] = 'socks5';
-        $array['server'] = $server['host'];
-        $array['port'] = $server['port'];
-        $array['udp'] = true;
-
-        $array['username'] = $password;
-        $array['password'] = $password;
-
-        // TLS 配置
-        if (data_get($protocol_settings, 'tls')) {
-            $array['tls'] = true;
-            $array['skip-cert-verify'] = (bool) data_get($protocol_settings, 'tls_settings.allow_insecure', false);
-        }
-
-        return $array;
-    }
-
-    public static function buildHttp($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $array = [];
-        $array['name'] = $server['name'];
-        $array['type'] = 'http';
-        $array['server'] = $server['host'];
-        $array['port'] = $server['port'];
-
-        $array['username'] = $password;
-        $array['password'] = $password;
-
-        // TLS 配置
-        if (data_get($protocol_settings, 'tls')) {
-            $array['tls'] = true;
-            $array['skip-cert-verify'] = (bool) data_get($protocol_settings, 'tls_settings.allow_insecure', false);
-        }
-
         return $array;
     }
 }

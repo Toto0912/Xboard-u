@@ -4,9 +4,9 @@ namespace App\Protocols;
 
 use App\Models\Server;
 use App\Utils\Helper;
-use Illuminate\Support\Facades\File;
 use Symfony\Component\Yaml\Yaml;
 use App\Support\AbstractProtocol;
+use App\Support\BuildsClashProxies;
 use App\Support\ClashProxyGroups;
 use App\Support\ClashTemplate;
 use App\Support\SubscriptionHeaders;
@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\Log;
 
 class ClashMeta extends AbstractProtocol
 {
+    use BuildsClashProxies;
+
     public $flags = ['meta', 'verge', 'flclash', 'nekobox', 'clashmetaforandroid'];
     const CUSTOM_TEMPLATE_FILE = 'resources/rules/custom.clashmeta.yaml';
     const CUSTOM_CLASH_TEMPLATE_FILE = 'resources/rules/custom.clash.yaml';
@@ -287,6 +289,40 @@ class ClashMeta extends AbstractProtocol
         return $array;
     }
 
+    private static function appendTransport(array &$array, $protocol_settings): void
+    {
+        switch (data_get($protocol_settings, 'network')) {
+            case 'ws':
+                $array['network'] = 'ws';
+                if ($path = data_get($protocol_settings, 'network_settings.path'))
+                    $array['ws-opts']['path'] = $path;
+                if ($host = data_get($protocol_settings, 'network_settings.headers.Host'))
+                    $array['ws-opts']['headers'] = ['Host' => $host];
+                break;
+            case 'grpc':
+                $array['network'] = 'grpc';
+                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName'))
+                    $array['grpc-opts']['grpc-service-name'] = $serviceName;
+                break;
+            case 'h2':
+                $array['network'] = 'h2';
+                $array['h2-opts'] = [];
+                if ($path = data_get($protocol_settings, 'network_settings.path'))
+                    $array['h2-opts']['path'] = $path;
+                if ($host = data_get($protocol_settings, 'network_settings.host'))
+                    $array['h2-opts']['host'] = is_array($host) ? $host : [$host];
+                break;
+            case 'httpupgrade':
+                $array['network'] = 'ws';
+                $array['ws-opts'] = ['v2ray-http-upgrade' => true];
+                if ($path = data_get($protocol_settings, 'network_settings.path'))
+                    $array['ws-opts']['path'] = $path;
+                if ($host = data_get($protocol_settings, 'network_settings.host'))
+                    $array['ws-opts']['headers'] = ['Host' => $host];
+                break;
+        }
+    }
+
     public static function buildVmess($uuid, $server)
     {
         $protocol_settings = data_get($server, 'protocol_settings', []);
@@ -327,32 +363,10 @@ class ClashMeta extends AbstractProtocol
                 }
                 break;
             case 'ws':
-                $array['network'] = 'ws';
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.headers.Host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
-                break;
             case 'grpc':
-                $array['network'] = 'grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName'))
-                    $array['grpc-opts']['grpc-service-name'] = $serviceName;
-                break;
             case 'h2':
-                $array['network'] = 'h2';
-                $array['h2-opts'] = [];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['h2-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['h2-opts']['host'] = is_array($host) ? $host : [$host];
-                break;
             case 'httpupgrade':
-                $array['network'] = 'ws';
-                $array['ws-opts'] = ['v2ray-http-upgrade' => true];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
+                self::appendTransport($array, $protocol_settings);
                 break;
             default:
                 break;
@@ -423,32 +437,10 @@ class ClashMeta extends AbstractProtocol
                 }
                 break;
             case 'ws':
-                $array['network'] = 'ws';
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.headers.Host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
-                break;
             case 'grpc':
-                $array['network'] = 'grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName'))
-                    $array['grpc-opts']['grpc-service-name'] = $serviceName;
-                break;
             case 'h2':
-                $array['network'] = 'h2';
-                $array['h2-opts'] = [];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['h2-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['h2-opts']['host'] = is_array($host) ? $host : [$host];
-                break;
             case 'httpupgrade':
-                $array['network'] = 'ws';
-                $array['ws-opts'] = ['v2ray-http-upgrade' => true];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
+                self::appendTransport($array, $protocol_settings);
                 break;
             case 'xhttp':
                 $array['network'] = 'xhttp';
@@ -517,32 +509,10 @@ class ClashMeta extends AbstractProtocol
                 $array['network'] = 'tcp';
                 break;
             case 'ws':
-                $array['network'] = 'ws';
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.headers.Host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
-                break;
             case 'grpc':
-                $array['network'] = 'grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName'))
-                    $array['grpc-opts']['grpc-service-name'] = $serviceName;
-                break;
             case 'h2':
-                $array['network'] = 'h2';
-                $array['h2-opts'] = [];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['h2-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['h2-opts']['host'] = is_array($host) ? $host : [$host];
-                break;
             case 'httpupgrade':
-                $array['network'] = 'ws';
-                $array['ws-opts'] = ['v2ray-http-upgrade' => true];
-                if ($path = data_get($protocol_settings, 'network_settings.path'))
-                    $array['ws-opts']['path'] = $path;
-                if ($host = data_get($protocol_settings, 'network_settings.host'))
-                    $array['ws-opts']['headers'] = ['Host' => $host];
+                self::appendTransport($array, $protocol_settings);
                 break;
             default:
                 $array['network'] = 'tcp';
@@ -665,49 +635,6 @@ class ClashMeta extends AbstractProtocol
         // 如果配置了端口范围
         if (isset($server['ports'])) {
             $array['port-range'] = $server['ports'];
-        }
-
-        return $array;
-    }
-
-    public static function buildSocks5($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $array = [];
-        $array['name'] = $server['name'];
-        $array['type'] = 'socks5';
-        $array['server'] = $server['host'];
-        $array['port'] = $server['port'];
-        $array['udp'] = true;
-
-        $array['username'] = $password;
-        $array['password'] = $password;
-
-        // TLS 配置
-        if (data_get($protocol_settings, 'tls')) {
-            $array['tls'] = true;
-            $array['skip-cert-verify'] = (bool) data_get($protocol_settings, 'tls_settings.allow_insecure', false);
-        }
-
-        return $array;
-    }
-
-    public static function buildHttp($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $array = [];
-        $array['name'] = $server['name'];
-        $array['type'] = 'http';
-        $array['server'] = $server['host'];
-        $array['port'] = $server['port'];
-
-        $array['username'] = $password;
-        $array['password'] = $password;
-
-        // TLS 配置
-        if (data_get($protocol_settings, 'tls')) {
-            $array['tls'] = true;
-            $array['skip-cert-verify'] = (bool) data_get($protocol_settings, 'tls_settings.allow_insecure', false);
         }
 
         return $array;

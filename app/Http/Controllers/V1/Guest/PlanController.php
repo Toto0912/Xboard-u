@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\PlanResource;
 use App\Models\Plan;
 use App\Services\PlanService;
-use Auth;
 use Illuminate\Http\Request;
 
 class PlanController extends Controller

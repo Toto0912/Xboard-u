@@ -22,16 +22,6 @@ class CheckTicket extends Command
     protected $description = '工单检查任务';
 
     /**
-     * Create a new command instance.
-     *
-     * @return void
-     */
-    public function __construct()
-    {
-        parent::__construct();
-    }
-
-    /**
      * Execute the console command.
      *
      * @return mixed

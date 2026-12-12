@@ -2,12 +2,31 @@
 
 namespace App\Support;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 final class AdminListQuery
 {
+    public static function applySimple(Request $request, Builder $builder, string $columns): void
+    {
+        self::validate($request, $columns);
+        foreach ($request->input('filter', []) as $filter) {
+            $builder->where(function (Builder $query) use ($filter) {
+                $value = $filter['value'];
+                if (is_array($value)) {
+                    $query->whereIn($filter['id'], $value);
+                } else {
+                    $query->where($filter['id'], 'like', "%{$value}%");
+                }
+            });
+        }
+        foreach ($request->input('sort', []) as $sort) {
+            $builder->orderBy($sort['id'], filter_var($sort['desc'], FILTER_VALIDATE_BOOLEAN) ? 'DESC' : 'ASC');
+        }
+    }
+
     public static function validate(Request $request, string $columns, array $extraFilters = []): void
     {
         $fields = explode(' ', $columns);

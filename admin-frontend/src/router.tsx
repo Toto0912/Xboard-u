@@ -23,7 +23,6 @@ const TrafficResetLogsPage = lazy(() => import('@/pages/TrafficResetLogsPage'));
 const NoticeManagePage = lazy(() => import('@/pages/NoticeManagePage'));
 const KnowledgeManagePage = lazy(() => import('@/pages/KnowledgeManagePage'));
 const TicketManagePage = lazy(() => import('@/pages/TicketManagePage'));
-const ModulePlaceholderPage = lazy(() => import('@/pages/ModulePlaceholderPage'));
 const ErrorPage = lazy(() => import('@/pages/ErrorPage'));
 
 function LazyFallback() {
@@ -38,7 +37,7 @@ function withSuspense(node: ReactNode) {
   return <Suspense fallback={<LazyFallback />}>{node}</Suspense>;
 }
 
-const implementedElementByHref: Record<string, ReactNode> = {
+const pages = {
   '/': <DashboardPage />,
   '/config/system': <SystemConfigPage />,
   '/config/payment': <PaymentConfigPage />,
@@ -59,8 +58,10 @@ const implementedElementByHref: Record<string, ReactNode> = {
   '/user/ticket': <TicketManagePage />,
 };
 
+export type AdminHref = keyof typeof pages;
+
 const protectedChildren = FLAT_NAV_ITEMS.map((item) => {
-  const page = implementedElementByHref[item.href] ?? <ModulePlaceholderPage item={item} />;
+  const page = pages[item.href] ?? <ErrorPage code="404" />;
   if (item.href === '/') {
     return {
       index: true,

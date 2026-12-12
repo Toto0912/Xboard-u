@@ -34,10 +34,6 @@
     "signOut": "退出登录",
     "signedOut": "已退出登录",
     "openSource": "开源现代前端",
-    "backendConnected": "后端接口已连接",
-    "backendDisconnected": "后端连接失败",
-    "phasePlanned": "计划开发阶段",
-    "phaseReady": "底座已就绪，等待功能迁移",
     "editSort": "编辑排序",
     "saveSort": "保存排序",
     "sortSaved": "排序保存成功",
@@ -455,15 +451,6 @@
       "title": "服务维护中",
       "description": "面板正在维护或升级，请稍后刷新。"
     }
-  },
-  "placeholder": {
-    "description": "该模块的页面框架与路由已完成接入，将在 {{phase}} 基于 /api/v2/{{securePath}} 接口实现完整界面与交互。",
-    "routeLabel": "当前路由",
-    "apiEndpoint": "示例后端接口",
-    "phase2": "阶段 2（仪表盘与系统配置）",
-    "phase3": "阶段 3（节点与机器管理）",
-    "phase4": "阶段 4（商业化与用户管理）",
-    "phase5": "阶段 5（工单与内容管理）"
   },
   "table": {
     "selectedTotal": "已选择 {{selected}} 项，共 {{total}} 项",

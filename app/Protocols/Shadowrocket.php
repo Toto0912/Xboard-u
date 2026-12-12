@@ -4,12 +4,15 @@ namespace App\Protocols;
 
 use App\Utils\Helper;
 use App\Support\AbstractProtocol;
+use App\Support\BuildsAnyTlsUri;
 use App\Support\NaiveSubscription;
 use App\Support\SubscriptionHeaders;
 use App\Models\Server;
 
 class Shadowrocket extends AbstractProtocol
 {
+    use BuildsAnyTlsUri;
+
     public $flags = ['shadowrocket'];
     public $allowedProtocols = [
         Server::TYPE_SHADOWSOCKS,
@@ -453,21 +456,6 @@ class Shadowrocket extends AbstractProtocol
         $query = http_build_query($params);
         $addr = Helper::wrapIPv6($server['host']);
         $uri = "tuic://{$addr}:{$server['port']}?{$query}#{$name}";
-        $uri .= "\r\n";
-        return $uri;
-    }
-
-    public static function buildAnyTLS($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $name = rawurlencode($server['name']);
-        $params = [
-            'sni' => data_get($protocol_settings, 'tls.server_name'),
-            'insecure' => data_get($protocol_settings, 'tls.allow_insecure')
-        ];
-        $query = http_build_query($params);
-        $addr = Helper::wrapIPv6($server['host']);
-        $uri = "anytls://{$password}@{$addr}:{$server['port']}?{$query}#{$name}";
         $uri .= "\r\n";
         return $uri;
     }

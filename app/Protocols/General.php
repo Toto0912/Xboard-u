@@ -6,11 +6,14 @@ use App\Models\Server;
 use App\Utils\Helper;
 use Illuminate\Support\Arr;
 use App\Support\AbstractProtocol;
+use App\Support\BuildsAnyTlsUri;
 use App\Support\NaiveSubscription;
 use App\Support\SubscriptionHeaders;
 
 class General extends AbstractProtocol
 {
+    use BuildsAnyTlsUri;
+
     public $flags = ['general', 'v2rayn', 'v2rayng', 'passwall', 'ssrplus', 'sagernet'];
 
     public $allowedProtocols = [
@@ -444,21 +447,6 @@ class General extends AbstractProtocol
 
 
 
-
-    public static function buildAnyTLS($password, $server)
-    {
-        $protocol_settings = $server['protocol_settings'];
-        $name = rawurlencode($server['name']);
-        $params = [
-            'sni' => data_get($protocol_settings, 'tls.server_name'),
-            'insecure' => data_get($protocol_settings, 'tls.allow_insecure')
-        ];
-        $query = http_build_query($params);
-        $addr = Helper::wrapIPv6($server['host']);
-        $uri = "anytls://{$password}@{$addr}:{$server['port']}?{$query}#{$name}";
-        $uri .= "\r\n";
-        return $uri;
-    }
 
     public static function buildSocks($password, $server)
     {

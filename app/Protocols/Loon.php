@@ -114,6 +114,39 @@ class Loon extends AbstractProtocol
         return $nodes;
     }
 
+    private static function appendTransport(array &$config, $protocol_settings): void
+    {
+        switch (data_get($protocol_settings, 'network')) {
+            case 'ws':
+                $config[] = 'transport=ws';
+                if ($path = data_get($protocol_settings, 'network_settings.path')) {
+                    $config[] = 'path=' . self::fieldValue($path);
+                }
+                if ($host = data_get($protocol_settings, 'network_settings.headers.Host')) {
+                    $config[] = 'host=' . self::fieldValue($host);
+                }
+                break;
+            case 'grpc':
+                $config[] = 'transport=grpc';
+                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName')) {
+                    $config[] = 'grpc-service-name=' . self::fieldValue($serviceName);
+                }
+                break;
+            case 'h2':
+                $config[] = 'transport=h2';
+                if ($path = data_get($protocol_settings, 'network_settings.path')) {
+                    $config[] = 'path=' . self::fieldValue($path);
+                }
+                if ($host = data_get($protocol_settings, 'network_settings.host')) {
+                    $scalarHost = is_array($host) ? ($host[0] ?? null) : $host;
+                    if (is_string($scalarHost) && $scalarHost !== '') {
+                        $config[] = 'host=' . self::fieldValue($scalarHost);
+                    }
+                }
+                break;
+        }
+    }
+
     private static function fieldValue(mixed $value, bool $positional = false): string
     {
         if (is_bool($value)) {
@@ -284,32 +317,9 @@ class Loon extends AbstractProtocol
                 }
                 break;
             case 'ws':
-                $config[] = 'transport=ws';
-                $wsSettings = data_get($protocol_settings, 'network_settings', []);
-                if ($path = data_get($wsSettings, 'path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($wsSettings, 'headers.Host')) {
-                    $config[] = 'host=' . self::fieldValue($host);
-                }
-                break;
             case 'grpc':
-                $config[] = 'transport=grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName')) {
-                    $config[] = 'grpc-service-name=' . self::fieldValue($serviceName);
-                }
-                break;
             case 'h2':
-                $config[] = 'transport=h2';
-                if ($path = data_get($protocol_settings, 'network_settings.path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($protocol_settings, 'network_settings.host')) {
-                    $scalarHost = is_array($host) ? ($host[0] ?? null) : $host;
-                    if (is_string($scalarHost) && $scalarHost !== '') {
-                        $config[] = 'host=' . self::fieldValue($scalarHost);
-                    }
-                }
+                self::appendTransport($config, $protocol_settings);
                 break;
             case 'httpupgrade':
                 $config[] = 'transport=httpupgrade';
@@ -382,31 +392,9 @@ class Loon extends AbstractProtocol
                 }
                 break;
             case 'ws':
-                $config[] = 'transport=ws';
-                if ($path = data_get($protocol_settings, 'network_settings.path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($protocol_settings, 'network_settings.headers.Host')) {
-                    $config[] = 'host=' . self::fieldValue($host);
-                }
-                break;
             case 'grpc':
-                $config[] = 'transport=grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName')) {
-                    $config[] = 'grpc-service-name=' . self::fieldValue($serviceName);
-                }
-                break;
             case 'h2':
-                $config[] = 'transport=h2';
-                if ($path = data_get($protocol_settings, 'network_settings.path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($protocol_settings, 'network_settings.host')) {
-                    $scalarHost = is_array($host) ? ($host[0] ?? null) : $host;
-                    if (is_string($scalarHost) && $scalarHost !== '') {
-                        $config[] = 'host=' . self::fieldValue($scalarHost);
-                    }
-                }
+                self::appendTransport($config, $protocol_settings);
                 break;
             case 'httpupgrade':
                 $config[] = 'transport=httpupgrade';
@@ -485,31 +473,9 @@ class Loon extends AbstractProtocol
 
         switch (data_get($protocol_settings, 'network')) {
             case 'ws':
-                $config[] = 'transport=ws';
-                if ($path = data_get($protocol_settings, 'network_settings.path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($protocol_settings, 'network_settings.headers.Host')) {
-                    $config[] = 'host=' . self::fieldValue($host);
-                }
-                break;
             case 'grpc':
-                $config[] = 'transport=grpc';
-                if ($serviceName = data_get($protocol_settings, 'network_settings.serviceName')) {
-                    $config[] = 'grpc-service-name=' . self::fieldValue($serviceName);
-                }
-                break;
             case 'h2':
-                $config[] = 'transport=h2';
-                if ($path = data_get($protocol_settings, 'network_settings.path')) {
-                    $config[] = 'path=' . self::fieldValue($path);
-                }
-                if ($host = data_get($protocol_settings, 'network_settings.host')) {
-                    $scalarHost = is_array($host) ? ($host[0] ?? null) : $host;
-                    if (is_string($scalarHost) && $scalarHost !== '') {
-                        $config[] = 'host=' . self::fieldValue($scalarHost);
-                    }
-                }
+                self::appendTransport($config, $protocol_settings);
                 break;
             case 'httpupgrade':
                 $config[] = 'transport=httpupgrade';

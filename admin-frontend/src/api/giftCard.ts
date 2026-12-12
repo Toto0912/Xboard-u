@@ -62,11 +62,6 @@ export interface GiftCardStatistics {
   type_stats: Array<{ template_name: string; type_name: string; count: number }>;
 }
 
-export async function getGiftCardTypes(): Promise<Record<string, string>> {
-  const res = await adminApiRequest<Record<string, string>>('/gift-card/types');
-  return res.data || {};
-}
-
 export async function fetchGiftCardTemplates(params: {
   page: number;
   per_page: number;

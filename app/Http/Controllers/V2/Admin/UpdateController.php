@@ -4,7 +4,6 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\UpdateService;
-use Illuminate\Http\Request;
 
 class UpdateController extends Controller
 {

@@ -13,7 +13,6 @@ use App\Services\TicketService;
 use App\Utils\Dict;
 use Illuminate\Http\Request;
 use App\Services\Plugin\HookManager;
-use Illuminate\Support\Facades\Log;
 
 class TicketController extends Controller
 {

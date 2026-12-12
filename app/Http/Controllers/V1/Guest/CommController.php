@@ -4,7 +4,6 @@ namespace App\Http\Controllers\V1\Guest;
 
 use App\Http\Controllers\Controller;
 use App\Services\Plugin\HookManager;
-use App\Utils\Dict;
 use App\Utils\Helper;
 use Illuminate\Support\Facades\Http;
 

@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\V2\Admin\Server;
 
-use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\Server;
 use App\Models\ServerMachine;

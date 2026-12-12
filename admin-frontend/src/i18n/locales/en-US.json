@@ -34,10 +34,6 @@
     "signOut": "Sign out",
     "signedOut": "Signed out",
     "openSource": "Open-Source Modern UI",
-    "backendConnected": "Backend API Connected",
-    "backendDisconnected": "Backend Unreachable",
-    "phasePlanned": "Planned Phase",
-    "phaseReady": "Shell ready for module migration",
     "editSort": "Edit Sort",
     "saveSort": "Save Sort",
     "sortSaved": "Sort order saved",
@@ -455,15 +451,6 @@
       "title": "Service Unavailable",
       "description": "The panel is temporarily under maintenance."
     }
-  },
-  "placeholder": {
-    "description": "Route and layout shell are ready. Full UI and interactions will be implemented in {{phase}} against /api/v2/{{securePath}}.",
-    "routeLabel": "Current Route",
-    "apiEndpoint": "Sample Backend Endpoint",
-    "phase2": "Phase 2 (Dashboard & System Config)",
-    "phase3": "Phase 3 (Nodes & Machines)",
-    "phase4": "Phase 4 (Commerce & Users)",
-    "phase5": "Phase 5 (Tickets & Content)"
   },
   "table": {
     "selectedTotal": "{{selected}} of {{total}} selected",

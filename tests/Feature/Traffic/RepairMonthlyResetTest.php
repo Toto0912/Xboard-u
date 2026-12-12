@@ -103,4 +103,39 @@ class RepairMonthlyResetTest extends TestCase
         $this->assertSame(1, TrafficResetLog::where('user_id', $waiting->id)->count());
         $this->assertSame(0, TrafficResetLog::where('user_id', $user->id)->count());
     }
+
+    public function test_fix_and_force_only_recalculate_eligible_dates_without_resetting_usage(): void
+    {
+        $future = time() + 90 * 86400;
+        $missing = $this->user(31, ['expired_at' => $future, 'next_reset_at' => null]);
+        $scheduled = $this->user(32, ['expired_at' => $future, 'next_reset_at' => 1000]);
+        $blocked = $this->user(33, ['expired_at' => $future, 'banned' => 1, 'next_reset_at' => null]);
+        $expired = $this->user(34, ['expired_at' => time() - 30, 'next_reset_at' => 1000]);
+        $this->artisan('reset:traffic', ['--fix-null' => true])->assertSuccessful();
+        $this->assertNotNull($missing->fresh()->next_reset_at);
+        $this->assertEquals(1000, $scheduled->fresh()->next_reset_at);
+        $this->artisan('reset:traffic', ['--force' => true])->assertSuccessful();
+        $this->assertGreaterThan(1000, $scheduled->fresh()->next_reset_at);
+        $this->assertNull($blocked->fresh()->next_reset_at);
+        $this->assertEquals(1000, $expired->fresh()->next_reset_at);
+        $this->assertSame(10, $scheduled->fresh()->getTotalUsedTraffic());
+        $this->assertSame(0, TrafficResetLog::count());
+    }
+
+    public function test_changing_due_dates_while_chunking_does_not_skip_users(): void
+    {
+        $first = $this->user(51, ['expired_at' => time() + 90 * 86400, 'next_reset_at' => time() - 10]);
+        $rows = [];
+        for ($id = 52; $id <= 251; $id++) {
+            $rows[] = ['id' => $id, 'email' => "batch-$id@example.test", 'token' => sprintf('%032d', $id),
+                'uuid' => sprintf('00000000-0000-4000-8000-%012d', $id)] + $first->getAttributes();
+        }
+        foreach (array_chunk($rows, 15) as $batch) {
+            DB::table('v2_user')->insert($batch);
+        }
+        $this->artisan('reset:traffic')->assertSuccessful();
+        $this->assertSame(201, User::where('reset_count', 2)->count());
+        $this->artisan('reset:traffic')->assertSuccessful();
+        $this->assertSame(201, TrafficResetLog::count());
+    }
 }

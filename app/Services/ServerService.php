@@ -38,20 +38,33 @@ class ServerService
         ]);
     }
 
-    private static function loadStatusSnapshots(Collection $servers): void
+    public static function countOnlineServers(): int
+    {
+        $servers = Server::get(['id', 'type', 'parent_id']);
+        self::loadStatusSnapshots($servers, heartbeatOnly: true);
+        return $servers->filter(fn (Server $server) => $server->is_online)->count();
+    }
+
+    private static function loadStatusSnapshots(Collection $servers, bool $heartbeatOnly = false): void
     {
         $keys = [];
         $activityKeys = [];
+        $fields = $heartbeatOnly ? ['LAST_CHECK_AT'] : ['LAST_CHECK_AT', 'LAST_PUSH_AT', 'LOAD_STATUS', 'METRICS'];
         foreach ($servers as $server) {
             $id = $server->parent_id ?: $server->id;
             $type = strtoupper($server->type);
-            $activityKeys[ServerTrafficActivity::key($server->type, $id)] = true;
-            foreach (['LAST_CHECK_AT', 'LAST_PUSH_AT', 'LOAD_STATUS', 'METRICS'] as $field) {
+            if (!$heartbeatOnly) {
+                $activityKeys[ServerTrafficActivity::key($server->type, $id)] = true;
+            }
+            foreach ($fields as $field) {
                 $keys[] = CacheKey::get("SERVER_{$type}_{$field}", $id);
             }
         }
         if ($keys === []) return;
-        $values = Cache::many(array_values(array_unique($keys))) + ServerTrafficActivity::counts(array_keys($activityKeys));
+        $values = Cache::many(array_values(array_unique($keys)));
+        if ($activityKeys) {
+            $values += ServerTrafficActivity::counts(array_keys($activityKeys));
+        }
         foreach ($servers as $server) $server->useStatusSnapshot($values);
     }
 
