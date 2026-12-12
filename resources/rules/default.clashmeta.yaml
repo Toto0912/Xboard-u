@@ -30,8 +30,7 @@ tun:
   enable: true
   mtu: 1480
   inet6-address: [2001:2::1/126]
-  stack: mips
-  dns-mode: hijack
+  stack: gvisor
   dns-hijack:
     - 'any:53'
     - 'tcp://any:53'
