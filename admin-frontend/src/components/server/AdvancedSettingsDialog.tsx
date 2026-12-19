@@ -302,7 +302,7 @@ export function AdvancedSettingsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(850px,calc(100dvh-48px))] w-[min(920px,calc(100vw-40px))] max-w-[920px] flex-col gap-0 overflow-hidden rounded-[15px] bg-[var(--xb-surface)] p-0">
-        <Tabs defaultValue="cdn" className="flex min-h-0 flex-1 flex-col">
+        <Tabs defaultValue="cert" className="flex min-h-0 flex-1 flex-col">
           {/* Fixed Header + Flush 5-Tab Underline Bar matching xb-advanced-head */}
           <div className="shrink-0 border-b bg-[var(--xb-heading)] px-7 pb-0 pt-6">
             <div className="text-[10px] font-medium uppercase tracking-[0.17em] text-muted-foreground">
@@ -363,9 +363,9 @@ export function AdvancedSettingsDialog({
           </div>
 
           {/* Scrollable Tab Body */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-7 py-6">
             {/* CDN Split */}
-            <TabsContent value="cdn" className="mt-0 space-y-5">
+            <TabsContent value="cdn" className="mt-0 shrink-0 space-y-5">
               {/* Hero Gradient Split Card */}
               <div className="rounded-[10px] border border-[var(--xb-border-accent)] bg-gradient-to-br from-[var(--xb-raised)] to-[var(--xb-panel)] p-5">
                 <div className="flex items-center gap-3.5">
@@ -561,7 +561,10 @@ export function AdvancedSettingsDialog({
             </TabsContent>
 
             {/* Certificate */}
-            <TabsContent value="cert" className="mt-0 space-y-4">
+            <TabsContent
+              value="cert"
+              className="mt-0 gap-4 data-[state=active]:flex data-[state=active]:flex-1 data-[state=active]:flex-col"
+            >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="cert-mode" className="text-xs text-muted-foreground">
@@ -697,34 +700,32 @@ export function AdvancedSettingsDialog({
               )}
 
               {certMode === 'content' && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="cert-content" className="text-xs text-muted-foreground">
+                <div className="grid flex-1 grid-cols-1 gap-4 sm:grid-cols-2 sm:grid-rows-[1fr]">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="cert-content" className="shrink-0 text-xs text-muted-foreground">
                       {t('serverNode.certContent')}
                     </Label>
                     <Textarea
                       id="cert-content"
-                      rows={7}
                       spellCheck={false}
                       placeholder="-----BEGIN CERTIFICATE-----"
-                      className="font-mono text-xs"
+                      className="min-h-[220px] flex-1 resize-none font-mono text-xs"
                       value={localCert.cert_content ?? ''}
                       onChange={(e) =>
                         setLocalCert({ ...localCert, cert_content: e.target.value })
                       }
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="key-content" className="text-xs text-muted-foreground">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="key-content" className="shrink-0 text-xs text-muted-foreground">
                       {t('serverNode.keyContent')}
                     </Label>
                     <Textarea
                       id="key-content"
-                      rows={7}
                       spellCheck={false}
                       autoComplete="off"
                       placeholder="-----BEGIN PRIVATE KEY-----"
-                      className="font-mono text-xs"
+                      className="min-h-[220px] flex-1 resize-none font-mono text-xs"
                       value={localCert.key_content ?? ''}
                       onChange={(e) =>
                         setLocalCert({ ...localCert, key_content: e.target.value })
@@ -767,7 +768,7 @@ export function AdvancedSettingsDialog({
             </TabsContent>
 
             {/* Custom Outbounds */}
-            <TabsContent value="outbounds" className="mt-0 space-y-4">
+            <TabsContent value="outbounds" className="mt-0 shrink-0 space-y-4">
               <div>
                 <h4 className="text-base font-medium">Custom Outbounds (JSON)</h4>
                 <p className="mt-1 text-xs text-muted-foreground">{t('serverNode.outboundsHint')}</p>
@@ -855,7 +856,7 @@ export function AdvancedSettingsDialog({
             </TabsContent>
 
             {/* Custom Routes */}
-            <TabsContent value="routes" className="mt-0 space-y-4">
+            <TabsContent value="routes" className="mt-0 shrink-0 space-y-4">
               <div>
                 <h4 className="text-base font-medium">Custom Routes (JSON)</h4>
                 <p className="mt-1 text-xs text-muted-foreground">{t('serverNode.routesHint')}</p>
@@ -949,7 +950,7 @@ export function AdvancedSettingsDialog({
 
             {/* Multiplex */}
             {supportsMultiplex && (
-              <TabsContent value="multiplex" className="mt-0 space-y-4">
+              <TabsContent value="multiplex" className="mt-0 shrink-0 space-y-4">
                 <div className="flex items-center justify-between rounded-lg border bg-[var(--xb-panel)] px-4 py-3.5">
                   <div>
                     <Label className="text-sm font-medium">
