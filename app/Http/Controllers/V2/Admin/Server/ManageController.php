@@ -8,6 +8,7 @@ use App\Http\Requests\Admin\ServerSave;
 use App\Models\Server;
 use App\Models\ServerGroup;
 use App\Services\ServerService;
+use App\Support\ServerCertificate;
 use App\Support\ServerTransport;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +39,7 @@ class ManageController extends Controller
             // Nested form fields must start on a JSON object. Named properties
             // assigned to [] by react-hook-form disappear during JSON.stringify.
             // Convert after toArray(), otherwise the model's array cast restores [].
-            $data['cert_config'] = (object) ($data['cert_config'] ?? []);
+            $data['cert_config'] = (object) ServerCertificate::normalize($data['cert_config'] ?? null);
             $data['protocol_settings'] = ServerTransport::forEditor($data['protocol_settings']);
             if (isset($data['cdn_settings']['server'])) {
                 $data['cdn_settings']['server']['protocol_settings'] = ServerTransport::forEditor(

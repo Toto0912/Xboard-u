@@ -22,7 +22,7 @@ export interface RateTimeRange {
 }
 
 export interface CertConfig {
-  cert_mode?: 'none' | 'http' | 'dns' | 'self' | 'file';
+  cert_mode?: 'none' | 'http' | 'dns' | 'self' | 'content' | 'file';
   domain?: string;
   email?: string;
   dns_provider?: string;
@@ -30,6 +30,8 @@ export interface CertConfig {
   http_port?: number;
   cert_content?: string;
   key_content?: string;
+  cert_file?: string;
+  key_file?: string;
 }
 
 export interface CdnServerConfig {

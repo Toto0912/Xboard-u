@@ -3,16 +3,31 @@
 namespace Tests\Feature\Admin;
 
 use App\Models\Server;
+use App\Models\ServerMachine;
 use App\Models\User;
+use App\Services\NodeRegistry;
 use App\Services\ServerService;
+use App\Support\ServerTransport;
+use App\WebSocket\NodeEventHandlers;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
+use Mockery;
 use Tests\TestCase;
+use Workerman\Connection\TcpConnection;
 
 class CertificateConfigTest extends TestCase
 {
     use RefreshDatabase;
+
+    private const PEM = [
+        'cert_content' => "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nCHAIN\n-----END CERTIFICATE-----",
+        'key_content' => "-----BEGIN EC PRIVATE KEY-----\r\nTEST\r\n-----END EC PRIVATE KEY-----",
+    ];
+    private const FILES = [
+        'cert_file' => '/etc/certs/fullchain.pem',
+        'key_file' => '/etc/certs/privkey.pem',
+    ];
 
     private function adminPath(): string
     {
@@ -81,6 +96,95 @@ class CertificateConfigTest extends TestCase
             $item = collect($data)->firstWhere('id', $node->id);
             $this->assertSame($cert, $item['cert_config']);
             $this->assertSame($cert, $node->fresh()->cert_config);
+        }
+    }
+
+    public function test_legacy_manual_input_is_fixed_for_the_editor_and_node_without_a_database_write(): void
+    {
+        $machine = ServerMachine::create(['name' => 'local', 'token' => 'test-machine', 'is_active' => true]);
+        $node = $this->node(['machine_id' => $machine->id, 'enabled' => true, 'port' => 60000, 'server_port' => 60000]);
+        $url = "/api/v2/server/config?machine_id={$machine->id}&node_id={$node->id}&token=test-machine";
+        $paths = ['cert_content' => self::FILES['cert_file'], 'key_content' => self::FILES['key_file']];
+        foreach ([
+            [['cert_mode' => 'file'] + self::PEM, ['cert_mode' => 'content'] + self::PEM],
+            [['mode' => 'file', 'cert_file' => '', 'key_file' => null] + self::PEM, ['cert_mode' => 'content'] + self::PEM],
+            [['cert_mode' => 'file'] + $paths, ['cert_mode' => 'file'] + self::FILES],
+        ] as [$legacy, $expected]) {
+            $extra = ['domain' => 'localhost', 'extension' => ['retain' => true]];
+            $node->update(['cert_config' => $legacy + $extra]);
+            $payload = $this->getJson($this->adminPath() . '/getNodes')->assertOk()->json('data.0');
+            $this->assertEquals($expected + $extra, $payload['cert_config']);
+            $this->assertEquals($expected + $extra, $this->getJson($url)->assertOk()->json('cert_config'));
+            $this->assertSame($legacy + $extra, $node->fresh()->cert_config);
+
+            // Cached copies of the previous admin UI still submit the old shape.
+            $payload['cert_config'] = $legacy + $extra;
+            $this->postJson($this->adminPath() . '/save', $payload)->assertOk();
+            $this->assertEquals($expected + $extra, $node->fresh()->cert_config);
+        }
+    }
+
+    public function test_explicit_mode_wins_and_inactive_manual_fields_are_removed(): void
+    {
+        $node = $this->node();
+        $payload = $this->getJson($this->adminPath() . '/getNodes')->assertOk()->json('data.0');
+        foreach (['file' => self::FILES, 'content' => self::PEM, 'self' => [], 'none' => []] as $mode => $fields) {
+            $cert = ['cert_mode' => $mode, 'domain' => 'localhost'];
+            $payload['cert_config'] = $cert + self::FILES + self::PEM;
+            $this->postJson($this->adminPath() . '/save', $payload)->assertOk();
+            $this->assertEquals($cert + $fields, $node->fresh()->cert_config);
+            $config = ServerService::buildNodeConfig($node->fresh());
+            if ($mode === 'none') {
+                $this->assertArrayNotHasKey('cert_config', $config);
+            } else {
+                $this->assertEquals($cert + $fields, $config['cert_config']);
+            }
+        }
+    }
+
+    public function test_legacy_pem_reaches_single_node_and_machine_sync_but_not_subscriptions(): void
+    {
+        admin_setting(['server_token' => 'cert-node-token']);
+        $node = $this->node(['cert_config' => ['cert_mode' => 'file'] + self::PEM]);
+        $expected = ['cert_mode' => 'content'] + self::PEM;
+        $url = "/api/v1/server/UniProxy/config?node_id={$node->id}&node_type=hysteria&token=cert-node-token";
+        $this->assertEquals($expected, $this->getJson($url)->assertOk()->json('cert_config'));
+
+        $frames = [];
+        $conn = Mockery::mock(TcpConnection::class);
+        $conn->machineNodeIds = [$node->id];
+        $conn->shouldReceive('send')->twice()->andReturnUsing(function ($payload) use (&$frames) {
+            $frames[] = json_decode($payload, true, flags: JSON_THROW_ON_ERROR);
+            return true;
+        });
+        NodeRegistry::add($node->id, $conn);
+        try {
+            NodeEventHandlers::pushFullSync($conn, $node);
+        } finally {
+            NodeRegistry::remove($node->id, $conn);
+        }
+        $this->assertSame('sync.config', $frames[0]['event']);
+        $this->assertSame($node->id, $frames[0]['data']['node_id']);
+        $this->assertEquals($expected, $frames[0]['data']['config']['cert_config']);
+        $this->assertArrayNotHasKey('cert_config', ServerTransport::clientPayload($node->toArray()));
+    }
+
+    public function test_empty_incomplete_or_mixed_manual_pairs_cannot_overwrite_an_existing_certificate(): void
+    {
+        $original = ['cert_mode' => 'file'] + self::FILES;
+        $node = $this->node(['cert_config' => $original]);
+        $payload = $this->getJson($this->adminPath() . '/getNodes')->assertOk()->json('data.0');
+        foreach ([
+            ['cert_mode' => 'file'],
+            ['cert_mode' => 'file', 'cert_file' => '/cert.pem', 'key_file' => '   '],
+            ['cert_mode' => 'file', 'cert_file' => '/cert.pem', 'key_file' => self::PEM['key_content']],
+            ['cert_mode' => 'file', 'cert_content' => '/cert.pem', 'key_content' => self::PEM['key_content']],
+            ['cert_mode' => 'content', 'cert_content' => self::PEM['cert_content']],
+            ['cert_mode' => 'content', 'key_content' => []] + self::PEM,
+        ] as $invalid) {
+            $payload['cert_config'] = $invalid;
+            $this->postJson($this->adminPath() . '/save', $payload)->assertUnprocessable();
+            $this->assertEquals($original, $node->fresh()->cert_config);
         }
     }
 

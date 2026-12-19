@@ -4,6 +4,7 @@
 namespace App\Http\Requests\Admin;
 
 use App\Models\Server;
+use App\Support\ServerCertificate;
 use App\Support\ServerFallback;
 use App\Support\ServerTransport;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,6 +13,11 @@ class ServerSave extends FormRequest
 {
     protected function prepareForValidation(): void
     {
+        $cert = $this->input('cert_config');
+        if (is_array($cert)) {
+            $this->merge(['cert_config' => ServerCertificate::normalize($cert)]);
+        }
+
         $settings = $this->input('protocol_settings');
         if (is_array($settings)) {
             $type = $this->input('type');
@@ -51,6 +57,10 @@ class ServerSave extends FormRequest
     public function withValidator($validator): void
     {
         $validator->after(function ($validator) {
+            $cert = $this->input('cert_config');
+            if (is_array($cert) && ($message = ServerCertificate::error($cert))) {
+                $validator->errors()->add('cert_config', $message);
+            }
             if ($this->input('type') === 'shadowsocks') {
                 foreach (['protocol_settings.cipher', 'cdn_settings.server.protocol_settings.cipher'] as $field) {
                     if ($field === 'cdn_settings.server.protocol_settings.cipher'

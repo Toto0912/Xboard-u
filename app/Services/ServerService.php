@@ -7,6 +7,7 @@ use App\Models\ServerMachine;
 use App\Models\ServerRoute;
 use App\Models\User;
 use App\Services\Plugin\HookManager;
+use App\Support\ServerCertificate;
 use App\Utils\CacheKey;
 use App\Utils\Helper;
 use Illuminate\Support\Facades\Cache;
@@ -464,16 +465,9 @@ class ServerService
             $response['custom_routes'] = $node['custom_routes'];
         }
 
-        if (!empty($node['cert_config'])) {
-            $certConfig = $node['cert_config'];
-            // Normalize: accept both "mode" and "cert_mode" from the database
-            if (isset($certConfig['mode']) && !isset($certConfig['cert_mode'])) {
-                $certConfig['cert_mode'] = $certConfig['mode'];
-                unset($certConfig['mode']);
-            }
-            if (data_get($certConfig, 'cert_mode') !== 'none') {
-                $response['cert_config'] = $certConfig;
-            }
+        $certConfig = ServerCertificate::normalize($node['cert_config']);
+        if ($certConfig && ($certConfig['cert_mode'] ?? null) !== 'none') {
+            $response['cert_config'] = $certConfig;
         }
 
         return $response;

@@ -53,6 +53,17 @@ docker compose pull && docker compose up -d
 
 沿用 [MIT License](LICENSE)，保留上游版权信息。版本变化见 [CHANGELOG](CHANGELOG.md)。
 
+## 节点手动证书
+
+进入节点的「高级设置 → 证书配置」，按证书所在位置选择模式。
+
+| 模式 | 填写内容 | 下发给节点的字段 |
+| --- | --- | --- |
+| 粘贴 PEM 证书 | 完整证书链和私钥，保留 PEM 首尾标记和换行 | `content` · `cert_content`、`key_content` |
+| 节点文件路径 | 节点进程可读取的证书和私钥文件路径。使用 Docker 时填写节点容器内的路径 | `file` · `cert_file`、`key_file` |
+
+旧版 `Manual / File` 中成对填写的 PEM 或文件路径会在下次下发时自动识别，无需重新保存。切换模式并保存后，面板会清除另一种手动模式的证书和私钥字段。
+
 ## 自定义出站与路由
 
 以下内容在面板的节点高级设置中填写，不在本地服务器配置文件中填写。

@@ -206,9 +206,29 @@ export function AdvancedSettingsDialog({
     toast.success(t('serverNode.cdnSynced'));
   };
 
+  const certMode = localCert.cert_mode || 'none';
+
   const handleSave = () => {
     if (localCdn.enabled && serverDraftInvalid) {
       toast.error(t('serverNode.fixDraftErrorsFirst'));
+      return;
+    }
+
+    if (
+      certMode === 'content' &&
+      (!/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/.test(localCert.cert_content ?? '') ||
+        !/-----BEGIN ((?:[A-Z0-9]+ )*PRIVATE KEY)-----[\s\S]+?-----END \1-----/.test(localCert.key_content ?? ''))
+    ) {
+      toast.error(t('serverNode.certContentRequired'));
+      return;
+    }
+    if (
+      certMode === 'file' &&
+      [localCert.cert_file, localCert.key_file].some(
+        (path) => typeof path !== 'string' || !path.trim() || /[\r\n\0]|-----BEGIN /.test(path),
+      )
+    ) {
+      toast.error(t('serverNode.certFilesRequired'));
       return;
     }
 
@@ -248,6 +268,18 @@ export function AdvancedSettingsDialog({
       ...localCert,
       ...(localCert.cert_mode === 'dns' ? { dns_env: dnsEnvObj } : {}),
     };
+    // Keep drafts while switching modes, but submit only the selected source.
+    if (certMode !== 'content') {
+      delete nextCert.cert_content;
+      delete nextCert.key_content;
+    }
+    if (certMode === 'file') {
+      nextCert.cert_file = localCert.cert_file?.trim();
+      nextCert.key_file = localCert.key_file?.trim();
+    } else {
+      delete nextCert.cert_file;
+      delete nextCert.key_file;
+    }
 
     onApply({
       cdnSettings: localCdn,
@@ -259,7 +291,6 @@ export function AdvancedSettingsDialog({
     onOpenChange(false);
   };
 
-  const certMode = localCert.cert_mode || 'none';
   const brutal = (localMultiplex.brutal as Record<string, unknown> | undefined) ?? {};
   const isReality =
     Number(clientProtocolSettings?.tls ?? 0) === 2 ||
@@ -533,7 +564,7 @@ export function AdvancedSettingsDialog({
             <TabsContent value="cert" className="mt-0 space-y-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">
+                  <Label htmlFor="cert-mode" className="text-xs text-muted-foreground">
                     {t('serverNode.certMode')}
                   </Label>
                   <Select
@@ -545,7 +576,7 @@ export function AdvancedSettingsDialog({
                       })
                     }
                   >
-                    <SelectTrigger className="h-10 text-xs">
+                    <SelectTrigger id="cert-mode" className="h-10 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -553,7 +584,8 @@ export function AdvancedSettingsDialog({
                       <SelectItem value="http">HTTP-01 (ACME)</SelectItem>
                       <SelectItem value="dns">DNS-01 (ACME)</SelectItem>
                       <SelectItem value="self">Self-signed</SelectItem>
-                      <SelectItem value="file">Manual / File</SelectItem>
+                      <SelectItem value="content">{t('serverNode.certModeContent')}</SelectItem>
+                      <SelectItem value="file">{t('serverNode.certModeFile')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -664,12 +696,17 @@ export function AdvancedSettingsDialog({
                 </div>
               )}
 
-              {certMode === 'file' && (
+              {certMode === 'content' && (
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Certificate PEM / Path</Label>
+                    <Label htmlFor="cert-content" className="text-xs text-muted-foreground">
+                      {t('serverNode.certContent')}
+                    </Label>
                     <Textarea
-                      rows={5}
+                      id="cert-content"
+                      rows={7}
+                      spellCheck={false}
+                      placeholder="-----BEGIN CERTIFICATE-----"
                       className="font-mono text-xs"
                       value={localCert.cert_content ?? ''}
                       onChange={(e) =>
@@ -678,9 +715,15 @@ export function AdvancedSettingsDialog({
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label className="text-xs text-muted-foreground">Private Key PEM / Path</Label>
+                    <Label htmlFor="key-content" className="text-xs text-muted-foreground">
+                      {t('serverNode.keyContent')}
+                    </Label>
                     <Textarea
-                      rows={5}
+                      id="key-content"
+                      rows={7}
+                      spellCheck={false}
+                      autoComplete="off"
+                      placeholder="-----BEGIN PRIVATE KEY-----"
                       className="font-mono text-xs"
                       value={localCert.key_content ?? ''}
                       onChange={(e) =>
@@ -688,6 +731,37 @@ export function AdvancedSettingsDialog({
                       }
                     />
                   </div>
+                </div>
+              )}
+              {certMode === 'file' && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cert-file" className="text-xs text-muted-foreground">
+                      {t('serverNode.certFile')}
+                    </Label>
+                    <Input
+                      id="cert-file"
+                      className="h-10 font-mono text-xs"
+                      placeholder="/etc/xboard-node/certs/fullchain.pem"
+                      value={localCert.cert_file ?? ''}
+                      onChange={(e) => setLocalCert({ ...localCert, cert_file: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="key-file" className="text-xs text-muted-foreground">
+                      {t('serverNode.keyFile')}
+                    </Label>
+                    <Input
+                      id="key-file"
+                      className="h-10 font-mono text-xs"
+                      placeholder="/etc/xboard-node/certs/privkey.pem"
+                      value={localCert.key_file ?? ''}
+                      onChange={(e) => setLocalCert({ ...localCert, key_file: e.target.value })}
+                    />
+                  </div>
+                  <p className="text-xs text-muted-foreground sm:col-span-2">
+                    {t('serverNode.certFileHint')}
+                  </p>
                 </div>
               )}
             </TabsContent>
