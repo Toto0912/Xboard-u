@@ -91,7 +91,7 @@ class XhttpSubscriptionTest extends TestCase
         $this->assertSame('', $opts['reality-opts']['public-key']);
         $this->assertSame(false, $opts['ech-opts']['enable']);
         $yaml = Yaml::dump($opts, 8, 2, Yaml::DUMP_EMPTY_ARRAY_AS_SEQUENCE | Yaml::DUMP_OBJECT_AS_MAP);
-        $this->assertStringContainsString('headers: {  }', $yaml);
+        $this->assertStringContainsString('headers: {}', $yaml);
         $this->assertStringNotContainsString('uplink-only', $yaml);
     }
 

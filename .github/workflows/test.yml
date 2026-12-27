@@ -20,21 +20,9 @@ jobs:
         options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: admin-frontend/package-lock.json
-      - run: npm --prefix admin-frontend ci && npm --prefix admin-frontend run typecheck && npm --prefix admin-frontend run build:public
-      - name: Verify the source archive contains the current admin build
-        run: |
-          if ! git diff --quiet HEAD -- public/assets/admin || [ -n "$(git ls-files --others -- public/assets/admin)" ]; then
-            echo "::error::Rebuild the admin UI and commit the complete public/assets/admin directory."
-            exit 1
-          fi
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: '8.5'
           extensions: bcmath, curl, dom, mbstring, pdo_sqlite, redis, sockets, zip
           coverage: none
           tools: composer

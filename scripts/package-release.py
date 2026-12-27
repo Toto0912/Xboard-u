@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build release assets from tracked files, including vendored admin assets."""
+"""Build release assets from tracked files."""
 import hashlib
 import pathlib
 import re

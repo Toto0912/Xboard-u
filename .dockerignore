@@ -37,12 +37,3 @@ storage/laravels-timer-process.pid
 /bootstrap/cache/*.php
 .env.*
 !.env.example
-/admin-frontend/node_modules
-/admin-frontend/dist
-/admin-frontend/.env.local
-/user-frontend/node_modules
-/user-frontend/dist
-/user-frontend/.env.local
-/user-frontend
-/theme/Xboard/assets
-/public/assets/admin

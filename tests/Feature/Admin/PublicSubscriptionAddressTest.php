@@ -300,6 +300,7 @@ class PublicSubscriptionAddressTest extends TestCase
             $this->assertSame('http://visit.example.test:8080'.$this->path, $data['subscribe_url']);
             $this->assertSame('.'.$this->path, $data['subscribe_browser_path'] ?? null);
         }
+        admin_setting(['app_url' => '']);
 
         admin_setting(['subscribe_url' => 'https://sub.example.test,https://192.0.2.10:8443,https://[2001:db8::10]:9443']);
         try {
@@ -309,7 +310,7 @@ class PublicSubscriptionAddressTest extends TestCase
                 $custom = str_replace('[Rule]', "[Rule]\nDOMAIN,\$subs_domain,DIRECT,{$opt}\nDOMAIN,\$subs_domain,DIRECT,NO-RESOLVE,{$opt}", $base);
                 try {
                     SubscribeTemplate::setContent($format, $custom);
-                    $out = $this->get($this->path.'?flag='.$format)->assertOk()->getContent();
+                    $out = $this->get('http://visit.example.test:8080'.$this->path.'?flag='.$format)->assertOk()->getContent();
                     $this->assertStringContainsString("DOMAIN,sub.example.test,DIRECT,{$opt}", $out);
                     $this->assertStringContainsString("DOMAIN,sub.example.test,DIRECT,NO-RESOLVE,{$opt}", $out);
                     $this->assertStringContainsString("IP-CIDR,192.0.2.10/32,DIRECT,{$opt},no-resolve", $out);

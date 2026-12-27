@@ -34,7 +34,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
             'password' => 'node-password', 'protocol_settings' => $settings];
     }
 
-    private function query(string $uri): array
+    private function queryParams(string $uri): array
     {
         parse_str(parse_url(trim($uri), PHP_URL_QUERY), $params);
         return $params;
@@ -125,7 +125,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
 
     public function test_general_query_keeps_kcp_grpc_tls_and_hy2_settings_separate(): void
     {
-        $mk = fn ($network, $settings) => $this->query(General::buildVless($this->user['uuid'],
+        $mk = fn ($network, $settings) => $this->queryParams(General::buildVless($this->user['uuid'],
             $this->node('vless', ['network' => $network, 'network_settings' => $settings])));
         $kcp = $mk('kcp', ['header' => ['type' => 'utp'], 'seed' => 'test']);
         $this->assertSame('kcp', $kcp['type']);
@@ -137,7 +137,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
         foreach (['salamander', 'gecko'] as $type) {
             $uri = General::buildHysteria('pw', $this->node('hysteria', ['version' => '2',
                 'obfs' => ['open' => true, 'type' => $type, 'password' => 'secret']]));
-            $this->assertSame($type, $this->query($uri)['obfs']);
+            $this->assertSame($type, $this->queryParams($uri)['obfs']);
         }
     }
 
@@ -170,7 +170,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
     {
         foreach (['ws.test', ['ws.test', 'alt.test']] as $host) {
             $uri = Shadowrocket::buildVmess('uuid', $this->node('vmess', ['network' => 'h2', 'network_settings' => ['host' => $host]]));
-            $this->assertSame('ws.test', $this->query($uri)['obfsParam']);
+            $this->assertSame('ws.test', $this->queryParams($uri)['obfsParam']);
         }
         foreach ([1, 2] as $version) {
             $hy = $this->node('hysteria', ['version' => $version, 'tls' => []]);
@@ -179,7 +179,7 @@ class SubscriptionCompatibilityAuditTest extends TestCase
             $this->assertSame(rawurlencode($hy['name']), $fragment);
         }
         $uri = Shadowrocket::buildTuic('pw', $this->node('tuic', ['version' => 5, 'alpn' => ['h3', 'h2']]));
-        $this->assertSame('h3,h2', $this->query($uri)['alpn']);
+        $this->assertSame('h3,h2', $this->queryParams($uri)['alpn']);
     }
 
     public function test_httpupgrade_legacy_headers_host_compatibility_across_clients(): void
