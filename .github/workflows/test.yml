@@ -26,6 +26,8 @@ jobs:
           cache: 'npm'
           cache-dependency-path: admin-frontend/package-lock.json
       - run: npm --prefix admin-frontend ci && npm --prefix admin-frontend run typecheck && npm --prefix admin-frontend run build:public
+      - run: npm --prefix admin-frontend run test:plugins
+      - run: npm --prefix admin-frontend run test:node-versions
       - name: Verify the source archive contains the current admin build
         run: |
           if ! git diff --quiet HEAD -- public/assets/admin || [ -n "$(git ls-files --others -- public/assets/admin)" ]; then

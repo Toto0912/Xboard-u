@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -34,7 +34,6 @@ import { toast } from 'sonner';
 import { copyText } from '@/lib/clipboard';
 import {
   dropServerMachine,
-  fetchServerMachines,
   getMachineHistory,
   getMachineInstallCommand,
   getMachineNodes,
@@ -68,14 +67,13 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { formatBytes, formatTimestamp } from '@/lib/format';
-
-function isMachineOnline(lastSeenAt: number | null | undefined): boolean {
-  if (!lastSeenAt) return false;
-  return Date.now() / 1000 - lastSeenAt <= 300;
-}
+import { useServerInventory } from '@/hooks/useServerInventory';
+import { needsUpgradeCheck } from '@/lib/nodeVersion';
+import { refreshNodeLists } from '@/lib/serverQueries';
+import { NodeVersion, VersionQueryError } from '@/components/server/NodeVersion';
 
 function isMachineHighLoad(m: ServerMachineItem): boolean {
-  if (!isMachineOnline(m.last_seen_at) || !m.load_status) return false;
+  if (!m.load_status) return false;
   const cpu = Number(m.load_status.cpu ?? 0);
   const memTotal = Number(m.load_status.mem?.total ?? 0);
   const memUsed = Number(m.load_status.mem?.used ?? 0);
@@ -89,6 +87,7 @@ function formatSpeed(bytesPerSec: number | null | undefined): string {
   return `${formatBytes(num)}/s`;
 }
 
+type StatusFilter = 'all' | 'online' | 'offline' | 'outdated';
 type SortKey = 'id' | 'name' | 'status' | 'last_seen_at';
 
 export default function ServerMachinePage() {
@@ -97,7 +96,7 @@ export default function ServerMachinePage() {
   const queryClient = useQueryClient();
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [nodeFilter, setNodeFilter] = useState<'all' | 'bound' | 'unbound'>('all');
   const [sortKey, setSortKey] = useState<SortKey>('id');
   const [sortAsc, setSortAsc] = useState(true);
@@ -119,10 +118,8 @@ export default function ServerMachinePage() {
   const [historyMachine, setHistoryMachine] = useState<ServerMachineItem | null>(null);
   const [rangeHours, setRangeHours] = useState<number>(6);
 
-  const machinesQuery = useQuery({
-    queryKey: ['server-machines'],
-    queryFn: fetchServerMachines,
-  });
+  const { machinesQuery, machines, version, refresh, loading, error, busy } =
+    useServerInventory('machines', statusFilter === 'outdated');
 
   const installCmdQuery = useQuery({
     queryKey: ['machine-install-cmd', installMachine?.id],
@@ -138,7 +135,10 @@ export default function ServerMachinePage() {
 
   const machineNodesQuery = useQuery({
     queryKey: ['machine-nodes', nodesMachine?.id],
-    queryFn: () => getMachineNodes(nodesMachine!.id),
+    queryFn: ({ signal }) => getMachineNodes(nodesMachine!.id, signal),
+    // Another tab may have changed bindings since the dialog was last opened.
+    staleTime: 0,
+    retry: false,
     enabled: Boolean(nodesMachine),
   });
 
@@ -149,13 +149,13 @@ export default function ServerMachinePage() {
   });
 
   const stats = useMemo(() => {
-    const list = machinesQuery.data ?? [];
+    const list = [...machines.values()];
     let online = 0;
     let highLoad = 0;
     let totalNodes = 0;
     for (const m of list) {
-      if (isMachineOnline(m.last_seen_at)) online += 1;
-      if (isMachineHighLoad(m)) highLoad += 1;
+      if (m.online) online += 1;
+      if (m.online && isMachineHighLoad(m)) highLoad += 1;
       totalNodes += m.servers_count || 0;
     }
     return {
@@ -165,13 +165,14 @@ export default function ServerMachinePage() {
       highLoad,
       totalNodes,
     };
-  }, [machinesQuery.data]);
+  }, [machines]);
 
   const filteredMachines = useMemo(() => {
-    const list = [...(machinesQuery.data ?? [])];
+    const list = [...machines.values()];
     const q = search.trim().toLowerCase();
     const filtered = list.filter((m) => {
-      const online = isMachineOnline(m.last_seen_at);
+      const online = m.online;
+      if (statusFilter === 'outdated' && !needsUpgradeCheck(m.version, version)) return false;
       if (statusFilter === 'online' && !online) return false;
       if (statusFilter === 'offline' && online) return false;
       if (nodeFilter === 'bound' && (m.servers_count || 0) === 0) return false;
@@ -189,14 +190,20 @@ export default function ServerMachinePage() {
       if (sortKey === 'id') cmp = a.id - b.id;
       else if (sortKey === 'name') cmp = a.name.localeCompare(b.name);
       else if (sortKey === 'status') {
-        cmp = Number(isMachineOnline(a.last_seen_at)) - Number(isMachineOnline(b.last_seen_at));
+        cmp = Number(a.online) - Number(b.online);
       } else {
         cmp = Number(a.last_seen_at ?? 0) - Number(b.last_seen_at ?? 0);
       }
       return cmp !== 0 ? (sortAsc ? cmp : -cmp) : a.id - b.id;
     });
     return filtered;
-  }, [machinesQuery.data, search, statusFilter, nodeFilter, sortKey, sortAsc]);
+  }, [machines, version, search, statusFilter, nodeFilter, sortKey, sortAsc]);
+
+  useEffect(() => {
+    if (!loading && !error && machinesQuery.data) {
+      setPage((current) => Math.min(current, Math.max(1, Math.ceil(filteredMachines.length / pageSize))));
+    }
+  }, [machinesQuery.data, filteredMachines.length, pageSize, loading, error]);
 
   const pagedMachines = useMemo(() => {
     const start = (page - 1) * pageSize;
@@ -239,7 +246,7 @@ export default function ServerMachinePage() {
     onSuccess: () => {
       toast.success(t('common.deleteSuccess'));
       setDeleting(null);
-      void queryClient.invalidateQueries({ queryKey: ['server-machines'] });
+      void refreshNodeLists(queryClient, 'bindings');
     },
   });
 
@@ -386,17 +393,18 @@ export default function ServerMachinePage() {
         <Select
           value={statusFilter}
           onValueChange={(v) => {
-            setStatusFilter(v as 'all' | 'online' | 'offline');
+            setStatusFilter(v as StatusFilter);
             setPage(1);
           }}
         >
-          <SelectTrigger className="h-8 w-[125px] text-xs">
+          <SelectTrigger className="h-8 w-[140px] text-xs">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{t('serverMachine.filterStatusAll')}</SelectItem>
             <SelectItem value="online">{t('serverMachine.online')}</SelectItem>
             <SelectItem value="offline">{t('serverMachine.offline')}</SelectItem>
+            <SelectItem value="outdated">{t('nodeVersion.outdated')}</SelectItem>
           </SelectContent>
         </Select>
 
@@ -421,11 +429,11 @@ export default function ServerMachinePage() {
           variant="outline"
           size="icon"
           className="ml-auto h-8 w-8"
-          onClick={() => void machinesQuery.refetch()}
-          disabled={machinesQuery.isFetching}
+          onClick={refresh}
+          disabled={busy}
           title={t('common.refresh')}
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${machinesQuery.isFetching ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
         </Button>
       </div>
 
@@ -444,7 +452,9 @@ export default function ServerMachinePage() {
 
       {/* Main 6-Column Table */}
       <div className="overflow-x-auto rounded-lg border bg-card/60">
-        {machinesQuery.isLoading ? (
+        {error ? (
+          <VersionQueryError reason={error} retry={refresh} />
+        ) : loading || machinesQuery.isLoading ? (
           <div className="space-y-2 p-4">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-14 w-full" />
@@ -495,12 +505,12 @@ export default function ServerMachinePage() {
               {pagedMachines.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-sm text-muted-foreground">
-                    {t('serverMachine.empty')}
+                    {t(machines.size ? 'serverMachine.noMatches' : 'serverMachine.empty')}
                   </td>
                 </tr>
               ) : (
                 pagedMachines.map((machine) => {
-                  const online = isMachineOnline(machine.last_seen_at);
+                  const online = machine.online;
                   const load = machine.load_status;
                   const memPct =
                     load?.mem?.total && load.mem.total > 0
@@ -550,6 +560,7 @@ export default function ServerMachinePage() {
                             aria-label={t('serverMachine.active')}
                           />
                         </div>
+                        <NodeVersion version={machine.version} />
                       </td>
                       <td className="px-4 py-3">
                         {load ? (
@@ -644,13 +655,15 @@ export default function ServerMachinePage() {
         )}
       </div>
 
-      <DataTablePagination
-        total={filteredMachines.length}
-        page={page}
-        pageSize={pageSize}
-        onPageChange={setPage}
-        onPageSizeChange={setPageSize}
-      />
+      {!loading && !error && (
+        <DataTablePagination
+          total={filteredMachines.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={setPageSize}
+        />
+      )}
 
       {/* Create / Edit Machine Dialog matching Xboard-u compact 448px modal */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
@@ -852,7 +865,12 @@ export default function ServerMachinePage() {
             </DialogTitle>
             <DialogDescription>{t('serverMachine.linkedNodesHint')}</DialogDescription>
           </DialogHeader>
-          {machineNodesQuery.isLoading ? (
+          {machineNodesQuery.isPaused || (machineNodesQuery.isError && !machineNodesQuery.isFetching) ? (
+            <VersionQueryError
+              reason={machineNodesQuery.isPaused ? 'offline' : 'linkedFailed'}
+              retry={() => void machineNodesQuery.refetch()}
+            />
+          ) : machineNodesQuery.isFetching || !machineNodesQuery.isSuccess ? (
             <Skeleton className="h-32 w-full" />
           ) : (machineNodesQuery.data ?? []).length === 0 ? (
             <div className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
