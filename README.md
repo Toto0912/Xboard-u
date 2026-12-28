@@ -58,7 +58,7 @@ docker compose pull && docker compose up -d
 
 ## 插件开发
 
-插件开发者可沿用原版 Xboard 的 `admin_menus` 和 `admin_crud` 声明，配合插件接口生成列表和表单，无需重新编译管理端。参阅[原版插件接口与管理页声明](docs/PLUGIN-DEVELOPMENT.md)、[示例源码与 ZIP](docs/plugin-examples/README.md)和[双端验收记录](docs/plugin-examples/VERIFICATION.md)。
+插件开发者可沿用原版 Xboard 的 `admin_menus` 和 `admin_crud` 声明生成列表和表单。Xboard-u 还支持在只读页声明 `chart`，复用列表接口绘制折线、柱状或面积图。按需安装[流量趋势示例](docs/plugin-examples/TrafficTrend/README.md)即可查看每日上传、下载和总流量，无需重新编译管理端。参阅[插件开发指南](docs/PLUGIN-DEVELOPMENT.md)、[示例源码与 ZIP](docs/plugin-examples/README.md)和[验收记录](docs/plugin-examples/VERIFICATION.md)。
 
 请只安装可信的 PHP 插件。禁用插件会隐藏菜单并保留数据，卸载可能删除插件业务数据。
 

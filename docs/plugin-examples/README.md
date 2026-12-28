@@ -1,16 +1,21 @@
-# 两个可以直接上传的插件示例
+# 三个可以直接上传的插件示例
 
-这三个 ZIP 在原版 XBoard 和 Xboard-u 使用同一份文件。管理员从「系统管理 → 插件管理 → 上传插件 (.zip)」上传，随后在原卡片安装和启用。面板不会扫描此文档目录。下载或解压 Xboard-u 不会安装示例。
+下表共四个 ZIP。工单事件标记和公告分类的三个包在原版 XBoard 和 Xboard-u 共用。流量趋势使用同一份包适配 Xboard-u v2.5.2 和支持图表的新版面板。管理员从「系统管理 → 插件管理 → 上传插件 (.zip)」上传，随后在原卡片安装和启用。面板不会扫描此文档目录。下载或解压 Xboard-u 不会安装示例。
 
 | 文件 | 可读源码 | 使用场景 |
 | --- | --- | --- |
 | [ticket_marker-1.0.0.zip](packages/ticket_marker-1.0.0.zip) | [TicketMarker](TicketMarker) | 普通配置与一次工单事件。没有菜单、CRUD 或单独的配置保存路由 |
 | [notice_category-1.0.0.zip](packages/notice_category-1.0.0.zip) | [NoticeCategory](NoticeCategory) | 普通配置、工单事件、一项「公告分类」菜单、编辑页和隐藏的只读页 |
 | [notice_category-1.0.1.zip](packages/notice_category-1.0.1.zip) | [基础源码](NoticeCategory) 与 [升级差异](build.py) | 复用同一插件和数据表。编辑成功返回记录，删除改用连字符别名 |
+| [traffic_trend-1.0.0.zip](packages/traffic_trend-1.0.0.zip) | [TrafficTrend](TrafficTrend/README.md) | 只读流量趋势。新版显示日期图，Xboard-u v2.5.2 显示四列分页表格 |
 
-## 试用
+## 试用流量趋势
 
-请在独立测试面板上操作。两个示例都监听 `ticket.create.after`。分别启用可单独观察各插件的回调。日志会记录工单编号、对象类型、测试标记和比例。标记请只填无敏感性的测试值。比例用于检查读回结果，不参与抽样。
+在插件管理中上传 `traffic_trend-1.0.0.zip`，安装并启用。打开「系统管理 → 流量趋势」，核对当天截至当前的数据及最近 30 个统计日。未上报日期保留空档。示例只读现有统计，无需创建数据表或另装服务。停用后撤下入口。
+
+## 试用工单事件标记和公告分类
+
+请在独立测试面板上操作。工单事件标记（A）和公告分类（B）都监听 `ticket.create.after`。分别启用可单独观察各插件的回调。日志会记录工单编号、对象类型、测试标记和比例。标记请只填无敏感性的测试值。比例用于检查读回结果，不参与抽样。
 
 1. 上传 A，安装并启用。打开「配置」，把标记改为 `A2`，比例改为 `0`，保持「记录事件」开启。用没有未关闭工单的普通账号提交工单，检查应用日志中的 `ticket.create.after`。关闭工单后依次禁用、启用插件，每次新建一张工单。按工单编号核对回调次数应为 1、0、1。侧栏始终没有新增项目。
 2. 停用 A，上传 B 的 1.0.0 版并安装。迁移会新建独立表 `example_notice_categories` 并插入 21 条示例数据。请确认测试库没有同名表。样例不会改动站点公告。启用后从「系统管理 → 公告分类」操作，或在当前后台地址后访问 `#/plugins/notice_category/summary` 查看只读列表。
@@ -21,7 +26,7 @@
 
 ## 校验与复现
 
-[SHA256SUMS](packages/SHA256SUMS) 与三个 ZIP 位于同一目录。Linux 下在 `packages` 中运行 `sha256sum -c SHA256SUMS`。Windows 下使用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP路径>` 逐项比对。
+[SHA256SUMS](packages/SHA256SUMS) 与四个 ZIP 位于同一目录。Linux 下在 `packages` 中运行 `sha256sum -c SHA256SUMS`。Windows 下使用 `Get-FileHash -Algorithm SHA256 -LiteralPath <ZIP路径>` 逐项比对。
 
 使用 Python 3.9 或更高版本，在项目根目录指定一个源码目录外的空输出目录。例如在 Linux 下执行以下命令。
 

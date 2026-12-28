@@ -24,6 +24,7 @@
   --input-bg: #fffefb;
   --ring: #5a7fa8;
   --radius: 0.5rem;
+  --admin-card-shadow: var(--shadow-xs);
   --sidebar: #f4efe6;
   --sidebar-foreground: #211d18;
   --sidebar-border: #dfd7c9;
@@ -114,7 +115,7 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    font-family: var(--admin-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif);
   }
 }
 
