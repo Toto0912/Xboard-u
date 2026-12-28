@@ -12,6 +12,9 @@ class RefreshNodeUsersJob implements ShouldQueue
 {
     use Dispatchable, Queueable;
 
+    public $tries = 3;
+    public $backoff = [10, 30];
+
     public function __construct(private readonly int $nodeId)
     {
         $this->onQueue('node_sync');
@@ -21,7 +24,7 @@ class RefreshNodeUsersJob implements ShouldQueue
     {
         $server = Server::query()->useWritePdo()->find($this->nodeId);
         if ($server) {
-            NodeSyncService::pushNodeUsers($server);
+            NodeSyncService::pushNodeUsers($server, true);
         }
     }
 }

@@ -43,7 +43,7 @@ class TrafficResetService
   public function performReset(User $user, string $triggerSource = TrafficResetLog::SOURCE_MANUAL, array $metadata = []): bool
   {
     try {
-      return DB::transaction(function () use ($user, $triggerSource, $metadata) {
+      $user->getConnection()->transaction(function () use ($user, $triggerSource, $metadata) {
         $oldUpload = $user->u ?? 0;
         $oldDownload = $user->d ?? 0;
         $oldTotal = $oldUpload + $oldDownload;
@@ -70,9 +70,18 @@ class TrafficResetService
           'new_total' => 0,
         ]);
 
-        $this->clearUserCache($user);
-        HookManager::call('traffic.reset.after', $user);
-        return true;
+        $user->getConnection()->afterCommit(function () use ($user) {
+          $this->clearUserCache($user);
+          try {
+            HookManager::call('traffic.reset.after', $user);
+          } catch (\Throwable $e) {
+            Log::error('Traffic reset hook failed after commit', [
+              'user_id' => $user->id,
+              'email' => $user->email,
+              'error' => $e->getMessage(),
+            ]);
+          }
+        });
       });
     } catch (\Exception $e) {
       Log::error(__('traffic_reset.reset_failed'), [
@@ -84,6 +93,8 @@ class TrafficResetService
 
       return false;
     }
+
+    return true;
   }
 
   /**
@@ -298,7 +309,6 @@ class TrafficResetService
               'batch' => $batchNumber,
               'timestamp' => now()->toDateTimeString(),
             ];
-            $batchErrors[] = $error;
             $errors[] = $error;
 
             Log::error('User traffic reset failed', $error);

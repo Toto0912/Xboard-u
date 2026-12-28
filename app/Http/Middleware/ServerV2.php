@@ -50,6 +50,9 @@ class ServerV2
         if (!$serverInfo) {
             throw new ApiException('Server does not exist');
         }
+        if (!$serverInfo->enabled) {
+            throw new ApiException('Node is disabled', 403);
+        }
 
         $request->attributes->set('node_info', $serverInfo);
     }

@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ServerSave;
 use App\Models\Server;
 use App\Models\ServerGroup;
+use App\Models\ServerMachine;
 use App\Services\ServerService;
 use App\Support\ServerCertificate;
 use App\Support\ServerTransport;
@@ -94,9 +95,16 @@ class ManageController extends Controller
         $originalGroups = $params['original_group_ids'] ?? null;
         unset($params['original_group_ids']);
         return DB::transaction(function () use ($request, $params, $originalGroups) {
-            if (!empty($params['parent_id']) && ((int) $params['parent_id'] === (int) $request->input('id')
-                || !Server::query()->lockForUpdate()->find($params['parent_id'], ['id']))) {
-                return $this->fail([422, '请选择有效的父节点']);
+            $editingId = $request->input('id') ? (int) $request->input('id') : null;
+            if (!empty($params['parent_id'])) {
+                $parentId = (int) $params['parent_id'];
+                if (!Server::query()->lockForUpdate()->find($parentId, ['id'])
+                    || ($editingId && $this->parentChainContains($parentId, $editingId))) {
+                    return $this->fail([422, '请选择有效的父节点']);
+                }
+            }
+            if (!empty($params['machine_id']) && !ServerMachine::query()->find($params['machine_id'], ['id'])) {
+                return $this->fail([422, '请选择有效的机器']);
             }
             if ($request->input('id')) {
                 $server = Server::query()->lockForUpdate()->find($request->input('id'));
@@ -134,6 +142,9 @@ class ManageController extends Controller
             $server->show = (int) $params['show'];
         }
         if (array_key_exists('machine_id', $params)) {
+            if (!empty($params['machine_id']) && !ServerMachine::query()->find($params['machine_id'], ['id'])) {
+                return $this->fail([422, '请选择有效的机器']);
+            }
             $server->machine_id = $params['machine_id'] ?: null;
         }
         if (array_key_exists('enabled', $params)) {
@@ -232,7 +243,7 @@ class ManageController extends Controller
     public function batchResetTraffic(Request $request)
     {
         $request->validate([
-            'ids' => 'required|array',
+            'ids' => 'required|array|max:200',
             'ids.*' => 'integer',
         ]);
 
@@ -285,6 +296,9 @@ class ManageController extends Controller
             $update['enabled'] = (bool) $params['enabled'];
         }
         if (array_key_exists('machine_id', $params)) {
+            if (!empty($params['machine_id']) && !ServerMachine::query()->find($params['machine_id'], ['id'])) {
+                return $this->fail([422, '请选择有效的机器']);
+            }
             $update['machine_id'] = $params['machine_id'] ?: null;
         }
 
@@ -370,6 +384,20 @@ class ManageController extends Controller
                 'unchanged_count' => count($nodeIds) - $changed, 'became_empty_count' => $empty,
             ]);
         }, 3);
+    }
+
+    private function parentChainContains(int $nodeId, int $targetId): bool
+    {
+        $seen = [];
+        $current = $nodeId;
+        while ($current > 0 && !isset($seen[$current])) {
+            if ($current === $targetId) {
+                return true;
+            }
+            $seen[$current] = true;
+            $current = (int) Server::query()->whereKey($current)->value('parent_id');
+        }
+        return false;
     }
 
     /**

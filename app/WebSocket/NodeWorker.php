@@ -116,6 +116,27 @@ class NodeWorker
         });
 
         $this->schedule(10, fn () => $this->publishPendingDeviceStates());
+        $this->schedule(10, fn () => $this->publishPendingNodeSyncs());
+    }
+
+    private function publishPendingNodeSyncs(): void
+    {
+        $pending = Redis::hgetall(NodeSyncService::PENDING_PUSH_KEY);
+        if (!is_array($pending) || !$pending) return;
+        $now = time();
+        foreach ($pending as $nodeId => $queuedAt) {
+            $nodeId = (int) $nodeId;
+            if ($nodeId <= 0) continue;
+            $conn = NodeRegistry::get($nodeId);
+            $node = $conn ? Server::query()->useWritePdo()->find($nodeId) : null;
+            if (!$conn || !$node || !$node->enabled
+                || $now - (int) $queuedAt > NodeSyncService::PENDING_PUSH_TTL) {
+                NodeSyncService::clearPendingPush($nodeId);
+                continue;
+            }
+            NodeEventHandlers::pushFullSync($conn, $node);
+            NodeSyncService::clearPendingPush($nodeId);
+        }
     }
 
     private function publishPendingDeviceStates(): void
@@ -226,6 +247,13 @@ class NodeWorker
             $conn->close(json_encode([
                 'event' => 'error',
                 'data' => ['message' => 'node not found'],
+            ]));
+            return;
+        }
+        if (!$node->enabled) {
+            $conn->close(json_encode([
+                'event' => 'error',
+                'data' => ['code' => 403, 'message' => 'node disabled'],
             ]));
             return;
         }
@@ -417,6 +445,21 @@ class NodeWorker
         }
     }
 
+    private function revokeNode(int $nodeId): void
+    {
+        $conn = NodeRegistry::get($nodeId);
+        if (!$conn) {
+            return;
+        }
+        NodeRegistry::remove($nodeId, $conn);
+        $this->releaseNode($conn, $nodeId);
+        if (empty($conn->machineId)) {
+            $conn->close(json_encode(['event' => 'error', 'data' => ['code' => 403, 'message' => 'node disabled']]));
+            return;
+        }
+        $conn->machineNodeIds = array_values(array_diff($conn->machineNodeIds ?? [], [$nodeId]));
+    }
+
     private function handleNodeEvent(TcpConnection $conn, int $nodeId, string $event, array $data): void
     {
         if (!empty($conn->machineId) && $event === 'pong' && Cache::get("node_ws_alive:{$nodeId}") === null) {
@@ -575,6 +618,11 @@ class NodeWorker
         // Per-node events
         $nodeId = $payload['node_id'] ?? null;
         if (!$nodeId || !$event) {
+            return;
+        }
+
+        if ($event === NodeSyncService::NODE_REVOKED) {
+            $this->revokeNode((int) $nodeId);
             return;
         }
 

@@ -48,7 +48,7 @@ class Kernel extends ConsoleKernel
         // horizon metrics
         $schedule->command('horizon:snapshot')->everyFiveMinutes()->onOneServer();
         // cleanup stale online_count (GC for Redis TTL expiration)
-        $schedule->command('cleanup:online-status')->everyFiveMinutes()->onOneServer();
+        $schedule->command('cleanup:online-status')->everyMinute()->onOneServer()->withoutOverlapping(5);
         $schedule->call(function () {
             UserLoginLog::where('login_at', '<', time() - 180 * 86400)->delete();
         })->name('cleanup-user-login-log')->dailyAt('03:20')->onOneServer();

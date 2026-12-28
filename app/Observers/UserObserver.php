@@ -21,7 +21,8 @@ class UserObserver
     $oldGroupId = ($rawOldGroupId !== null && (int) $rawOldGroupId > 0 && (int) $rawOldGroupId !== (int) $user->group_id)
       ? (int) $rawOldGroupId
       : null;
-    $needsRecalc = $user->wasChanged(['plan_id', 'expired_at']);
+    $needsRecalc = $user->wasChanged(['plan_id', 'expired_at'])
+      || ($user->wasChanged('banned') && !(bool) $user->banned);
     $userId = (int) $user->id;
 
     if (!$needsSync && !$needsRecalc) {

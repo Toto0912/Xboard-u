@@ -117,6 +117,7 @@ class NodeEventHandlers
         NodeRegistry::send($nodeId, 'sync.users', [
             'users' => $users,
         ]);
+        \App\Services\NodeSyncService::clearPendingPush($nodeId);
 
         Log::info("[WS] Full sync pushed to node#{$nodeId}", [
             'users' => count($users),

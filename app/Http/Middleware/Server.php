@@ -57,6 +57,11 @@ class Server
             }
             throw new ApiException('Server does not exist');
         }
+        if (!$serverInfo->enabled) {
+            return response()->json(['message' => 'Node is disabled'], 403, [
+                'Cache-Control' => 'no-store',
+            ]);
+        }
 
         $request->attributes->set('node_info', $serverInfo);
 

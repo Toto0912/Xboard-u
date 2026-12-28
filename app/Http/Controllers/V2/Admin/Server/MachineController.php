@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V2\Admin\Server;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminAuditLog;
 use App\Models\Server;
 use App\Models\ServerMachine;
 use App\Models\ServerMachineLoadHistory;
@@ -107,9 +108,6 @@ class MachineController extends Controller
         return $this->success(['token' => $token]);
     }
 
-    /**
-     * 获取机器 Token（仅展示一次，用于首次配置）
-     */
     public function getToken(Request $request)
     {
         $params = $request->validate([
@@ -117,6 +115,7 @@ class MachineController extends Controller
         ]);
 
         $machine = ServerMachine::find($params['id']);
+        $this->auditTokenAccess($request, $machine, 'server_machine.get_token');
 
         return $this->success(['token' => $machine->token]);
     }
@@ -131,6 +130,7 @@ class MachineController extends Controller
         ]);
 
         $machine = ServerMachine::find($params['id']);
+        $this->auditTokenAccess($request, $machine, 'server_machine.install_command');
 
         return $this->success([
             'command' => $this->buildInstallCommand($request, $machine),
@@ -224,5 +224,27 @@ class MachineController extends Controller
     {
         $panelUrl = rtrim((string) (admin_setting('app_url') ?: $request->getSchemeAndHttpHost()), '/');
         return MachineInstallCommand::build($panelUrl, $machine->token, $machine->id);
+    }
+
+    private function auditTokenAccess(Request $request, ServerMachine $machine, string $action): void
+    {
+        try {
+            $admin = $request->user();
+            if (!$admin || !$admin->is_admin) {
+                return;
+            }
+            AdminAuditLog::insert([
+                'admin_id' => $admin->id,
+                'action' => $action,
+                'method' => $request->method(),
+                'uri' => $request->getPathInfo(),
+                'request_data' => json_encode(['id' => $machine->id], JSON_UNESCAPED_UNICODE),
+                'ip' => $request->getClientIp(),
+                'created_at' => time(),
+                'updated_at' => time(),
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Machine token audit log write failed', ['exception' => $e::class]);
+        }
     }
 }

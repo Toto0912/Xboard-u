@@ -16,6 +16,41 @@ use Illuminate\Support\Facades\Redis;
 class NodeSyncService
 {
     public const MACHINE_AUTH_CHANGED = 'machine.auth.changed';
+    public const NODE_REVOKED = 'node.revoke';
+    public const PENDING_PUSH_KEY = 'node:push_pending';
+    public const PENDING_PUSH_TTL = 604800;
+
+    public static function markPendingPush(int $nodeId, string $reason): void
+    {
+        try {
+            Redis::hset(self::PENDING_PUSH_KEY, (string) $nodeId, (string) time());
+        } catch (\Throwable $e) {
+            Log::warning('[NodePush] Failed to record pending push', [
+                'node_id' => $nodeId, 'reason' => $reason, 'exception' => $e::class,
+            ]);
+        }
+        Log::info('[NodePush] Deferred sync for node', ['node_id' => $nodeId, 'reason' => $reason]);
+    }
+
+    public static function clearPendingPush(int $nodeId): void
+    {
+        try {
+            Redis::hdel(self::PENDING_PUSH_KEY, (string) $nodeId);
+        } catch (\Throwable $e) {
+            Log::warning('[NodePush] Failed to clear pending push', [
+                'node_id' => $nodeId, 'exception' => $e::class,
+            ]);
+        }
+    }
+
+    public static function pendingPushCount(): int
+    {
+        try {
+            return (int) Redis::hlen(self::PENDING_PUSH_KEY);
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
 
     public static function notifyMachineCredentialsChanged(int $machineId): void
     {
@@ -38,12 +73,14 @@ class NodeSyncService
      */
     public static function notifyConfigUpdated(int $nodeId): void
     {
-        if (!self::isNodeOnline($nodeId))
+        $node = Server::query()->useWritePdo()->find($nodeId);
+        if (!$node || !$node->enabled)
             return;
 
-        $node = Server::query()->useWritePdo()->find($nodeId);
-        if (!$node)
+        if (!self::isNodeOnline($nodeId)) {
+            self::markPendingPush($nodeId, 'offline');
             return;
+        }
 
         self::push($nodeId, 'sync.config', ['config' => ServerService::buildNodeConfig($node)]);
     }
@@ -114,7 +151,10 @@ class NodeSyncService
 
         $notified = 0;
         foreach (Server::whereInGroup($groupId)->useWritePdo()->pluck('id') as $nodeId) {
-            if (!self::isNodeOnline($nodeId)) continue;
+            if (!self::isNodeOnline($nodeId)) {
+                self::markPendingPush((int) $nodeId, 'offline');
+                continue;
+            }
 
             $sent = NodeRosterLock::run($nodeId, static function () use ($nodeId, $ids, $retryOnFailure) {
                 $node = Server::query()->useWritePdo()->find($nodeId);
@@ -159,18 +199,44 @@ class NodeSyncService
         self::publishRoster($nodeId, true);
     }
 
+    public static function notifyStandaloneNodeDisabled(int $nodeId): void
+    {
+        try {
+            app(DeviceStateService::class)->clearAllNodeDevices($nodeId);
+        } catch (\Throwable $e) {
+            Log::warning("[NodePush] Failed to clear devices for disabled node#{$nodeId}", [
+                'exception' => $e::class,
+            ]);
+        }
+        self::push($nodeId, self::NODE_REVOKED, ['reason' => 'disabled']);
+    }
+
     public static function notifyStandaloneNodeDeleted(int $nodeId): void
     {
-        NodeRosterLock::run($nodeId, static function () use ($nodeId) {
+        $revoked = NodeRosterLock::run($nodeId, static function () use ($nodeId) {
             if (Server::query()->useWritePdo()->whereKey($nodeId)->exists()) return false;
             self::push($nodeId, 'sync.users', ['users' => []]);
+            self::push($nodeId, self::NODE_REVOKED, ['reason' => 'deleted']);
             return true;
         });
+        if (!$revoked) {
+            return;
+        }
+        try {
+            app(DeviceStateService::class)->clearAllNodeDevices($nodeId);
+        } catch (\Throwable $e) {
+            Log::warning("[NodePush] Failed to clear devices for deleted node#{$nodeId}", [
+                'exception' => $e::class,
+            ]);
+        }
     }
 
     private static function publishRoster(int $nodeId, bool $includeConfig, bool $retryOnFailure = false): bool
     {
-        if (!self::isNodeOnline($nodeId)) return false;
+        if (!self::isNodeOnline($nodeId)) {
+            self::markPendingPush($nodeId, 'offline');
+            return false;
+        }
 
         return NodeRosterLock::run($nodeId, static function () use ($nodeId, $includeConfig, $retryOnFailure) {
             $node = Server::query()->useWritePdo()->find($nodeId);
@@ -219,6 +285,9 @@ class NodeSyncService
             ], JSON_THROW_ON_ERROR));
             if ($result === false) throw new \RuntimeException('Redis did not accept the notification');
         } catch (\Throwable $e) {
+            if (str_starts_with($event, 'sync.')) {
+                self::markPendingPush($nodeId, 'publish_failed');
+            }
             if ($retryOnFailure) throw $e;
             Log::warning("[NodePush] Redis publish failed: {$e->getMessage()}", [
                 'node_id' => $nodeId,

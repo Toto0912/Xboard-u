@@ -67,19 +67,17 @@ class OrderTrafficResetTest extends TestCase
         }
     }
 
-    public function test_failed_reset_rolls_back_the_whole_one_time_to_monthly_upgrade(): void
+    public function test_failed_reset_hook_does_not_roll_back_the_one_time_to_monthly_upgrade(): void
     {
-        [$user, , $order] = $this->fixture(true, true, 1, 'monthly');
-        $before = $user->fresh()->getRawOriginal();
+        [$user, $target, $order] = $this->fixture(true, true, 1, 'monthly');
         HookManager::register('traffic.reset.after', fn () => throw new \RuntimeException('fixture reset failure'));
-        try {
-            (new OrderService($order))->open();
-            $this->fail('Reset failure must abort opening');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('流量重置失败', $e->getMessage());
-        }
-        $this->assertSame($before, $user->fresh()->getRawOriginal());
-        $this->assertSame(Order::STATUS_PROCESSING, $order->fresh()->status);
-        $this->assertSame(0, TrafficResetLog::count());
+        (new OrderService($order))->open();
+        $user->refresh();
+        $this->assertSame(Order::STATUS_COMPLETED, $order->fresh()->status);
+        $this->assertSame($target->id, $user->plan_id);
+        $this->assertSame($target->group_id, $user->group_id);
+        $this->assertSame(0, $user->u + $user->d);
+        $this->assertSame(1, $user->reset_count);
+        $this->assertSame(1, TrafficResetLog::where('user_id', $user->id)->count());
     }
 }

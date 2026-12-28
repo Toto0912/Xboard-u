@@ -40,6 +40,8 @@ class ServerObserver
         $machineChanged = $server->wasChanged(['machine_id', 'enabled']);
         $machineId = $server->machine_id;
         $oldMachineId = $before->machine_id;
+        $standaloneEnabledChanged = !$machineId && !$oldMachineId && $server->wasChanged('enabled');
+        $enabled = (bool) $server->enabled;
         if ((int) $machineId !== (int) $oldMachineId
             || (int) $server->parent_id !== (int) $before->parent_id
             || $server->type !== $before->type) {
@@ -52,12 +54,18 @@ class ServerObserver
             || ($server->wasChanged(['type', 'protocol_settings', 'cdn_settings'])
                 && \App\Support\PanelDnsRoute::supportsTransport($before) !== \App\Support\PanelDnsRoute::supportsTransport($server));
         $after = $resetDns ? clone $server : null;
-        $this->afterCommit($server, function () use ($before, $after, $resetDns, $nodeId, $fullSync, $configChanged, $machineChanged, $machineId, $oldMachineId) {
+        $this->afterCommit($server, function () use ($before, $after, $resetDns, $nodeId, $fullSync, $configChanged, $machineChanged, $machineId, $oldMachineId, $standaloneEnabledChanged, $enabled) {
             if ($resetDns) {
                 \App\Support\PanelDnsRoute::observe($before, false);
                 \App\Support\PanelDnsRoute::observe($after, false);
             }
-            if ($fullSync) {
+            if ($standaloneEnabledChanged) {
+                if ($enabled) {
+                    NodeSyncService::notifyFullSync($nodeId);
+                } else {
+                    NodeSyncService::notifyStandaloneNodeDisabled($nodeId);
+                }
+            } elseif ($fullSync) {
                 try {
                     NodeSyncService::notifyFullSync($nodeId);
                 } catch (\Throwable $e) {

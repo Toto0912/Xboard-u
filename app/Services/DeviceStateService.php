@@ -12,7 +12,7 @@ use RuntimeException;
 class DeviceStateService
 {
     private const PREFIX = 'user_devices:';
-    private const TTL = 300;
+    public const TTL = 300;
     private const DB_THROTTLE = 10;
 
     public function setDevices(int $userId, int $nodeId, array $ips): void
@@ -20,7 +20,7 @@ class DeviceStateService
         $this->writeSnapshot($nodeId, [$userId => $ips], false);
     }
 
-    /** Legacy HTTP alive reports update only users present in the report. */
+    /** Partial update: only the users present in the snapshot are rewritten. */
     public function setNodeDevices(int $nodeId, array $devices): void
     {
         $this->writeSnapshot($nodeId, $devices, false);
@@ -52,9 +52,9 @@ class DeviceStateService
         $normalized = [];
         foreach ($devices as $userId => $ips) {
             if (!ctype_digit((string) $userId) || (int) $userId <= 0 || !is_array($ips)) continue;
-            $normalized[(int) $userId] = array_values(array_unique(array_map(
+            $normalized[(int) $userId] = array_values(array_unique(array_filter(array_map(
                 [self::class, 'normalizeIP'], array_filter($ips, 'is_string')
-            )));
+            ))));
         }
         $result = Redis::eval($this->script('device-snapshot'), 3,
             $this->indexKey($nodeId), $this->pendingKey($nodeId), 'node_devices:revision',
@@ -210,10 +210,14 @@ class DeviceStateService
         return $scripts[$name] ??= file_get_contents(resource_path("lua/{$name}.lua"));
     }
 
-    private static function normalizeIP(string $ip): string
+    private static function normalizeIP(string $ip): ?string
     {
-        if (preg_match('/^\[(.+)\]:\d+$/', $ip, $m)) return $m[1];
-        if (preg_match('/^(\d+\.\d+\.\d+\.\d+):\d+$/', $ip, $m)) return $m[1];
-        return $ip;
+        $candidate = $ip;
+        if (preg_match('/^\[(.+)\]:\d+$/', $ip, $m)) $candidate = $m[1];
+        elseif (preg_match('/^(\d+\.\d+\.\d+\.\d+):\d+$/', $ip, $m)) $candidate = $m[1];
+        $packed = @inet_pton($candidate);
+        if ($packed === false) return null;
+        $normalized = inet_ntop($packed);
+        return $normalized === false ? null : $normalized;
     }
 }

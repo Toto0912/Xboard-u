@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Log;
 
 class ResetTraffic extends Command
 {
-  protected $signature = 'reset:traffic {--fix-null : 修正模式，重新计算next_reset_at为null的用户} {--force : 强制模式，重新计算所有用户的重置时间}';
+  protected $signature = 'reset:traffic {--fix-null : 修正模式，重新计算next_reset_at为null的用户} {--force : 强制模式，重新计算所有用户的重置时间} {--all : 存量修复模式，重算所有有套餐用户的next_reset_at（含封禁与已过期用户）}';
 
   protected $description = '流量重置 - 处理所有需要重置的用户';
 
@@ -25,18 +25,22 @@ class ResetTraffic extends Command
   {
     $fixNull = $this->option('fix-null');
     $force = $this->option('force');
+    $all = $this->option('all');
 
     $this->info('🚀 开始执行流量重置任务...');
 
-    if ($fixNull) {
+    if ($all) {
+      $this->warn('🩹 存量修复模式 - 将重新计算所有有套餐用户的重置时间（含封禁与已过期用户）');
+    } elseif ($fixNull) {
       $this->warn('🔧 修正模式 - 将重新计算next_reset_at为null的用户');
     } elseif ($force) {
       $this->warn('⚡ 强制模式 - 将重新计算所有用户的重置时间');
     }
 
     try {
-      $result = ($fixNull || $force) ? $this->recalculate($fixNull) : $this->performReset();
-      $this->displayResults($result, $fixNull || $force);
+      $result = $all ? $this->recalculate(false, true)
+        : (($fixNull || $force) ? $this->recalculate($fixNull) : $this->performReset());
+      $this->displayResults($result, $all || $fixNull || $force);
       return self::SUCCESS;
 
     } catch (\Exception $e) {
@@ -143,10 +147,11 @@ class ResetTraffic extends Command
     ];
   }
 
-  private function recalculate(bool $onlyMissing): array
+  private function recalculate(bool $onlyMissing, bool $includeInactive = false): array
   {
     $startTime = microtime(true);
-    $query = $this->eligibleUsers(time())->with('plan:id,name,reset_traffic_method');
+    $query = ($includeInactive ? User::whereNotNull('plan_id') : $this->eligibleUsers(time()))
+      ->with('plan:id,name,reset_traffic_method');
     if ($onlyMissing) {
       $query->whereNull('next_reset_at');
     }
@@ -164,11 +169,13 @@ class ResetTraffic extends Command
     foreach ($users as $user) {
       try {
         $next = $this->trafficResetService->calculateNextResetTime($user);
-        if ($next) {
-          $user->next_reset_at = $next->timestamp;
-          $user->save();
-          $fixed++;
+        $target = $next ? $next->timestamp : null;
+        if ($target !== null && (int) $user->next_reset_at === $target) {
+          continue;
         }
+        $user->next_reset_at = $target;
+        $user->save();
+        $fixed++;
       } catch (\Exception $e) {
         $errors++;
         Log::error($onlyMissing ? '修正用户next_reset_at失败' : '强制重新计算用户next_reset_at失败',

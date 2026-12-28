@@ -139,6 +139,9 @@ class ServerService
     /** Unfiltered primary-database authorization rows for a full roster or a batch of delta IDs. */
     public static function getAuthorizedUserRows(Server $node, ?array $ids = null): Collection
     {
+        if ($node->enabled === false) {
+            return collect();
+        }
         $groupIds = $node->group_ids ?? [];
         if (empty($groupIds)) {
             return collect();
@@ -224,7 +227,7 @@ class ServerService
     public static function processAlive(int $nodeId, array $alive): void
     {
         $service = app(DeviceStateService::class);
-        $service->setNodeDevices($nodeId, $alive);
+        $service->replaceNodeDevices($nodeId, $alive);
     }
 
     /**

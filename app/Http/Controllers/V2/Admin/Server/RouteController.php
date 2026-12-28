@@ -53,8 +53,13 @@ class RouteController extends Controller
         if ($request->input('id')) {
             try {
                 $route = ServerRoute::find($request->input('id'));
+                if (!$route) {
+                    throw new ApiException('路由不存在', 404);
+                }
                 $route->update($params);
                 return $this->success(true);
+            } catch (ApiException $e) {
+                throw $e;
             } catch (\Exception $e) {
                 Log::error($e);
                 return $this->fail([500,'保存失败']);
@@ -73,6 +78,11 @@ class RouteController extends Controller
     {
         $route = ServerRoute::find($request->input('id'));
         if (!$route) throw new ApiException('路由不存在');
+        $referenced = Server::query()->whereNotNull('route_ids')->get(['id', 'route_ids'])
+            ->contains(fn ($server) => in_array((int) $route->id, array_map('intval', $server->route_ids ?? []), true));
+        if ($referenced) {
+            throw new ApiException('该路由已被节点所使用，无法删除', 400);
+        }
         if (!$route->delete()) throw new ApiException('删除失败');
         return [
             'data' => true

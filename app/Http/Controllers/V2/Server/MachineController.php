@@ -10,6 +10,7 @@ use App\Services\ServerService;
 use App\Services\TrafficBatchCapability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * machine controller
@@ -128,12 +129,20 @@ class MachineController extends Controller
             'token' => 'required|string',
         ]);
 
-        $machine = ServerMachine::findWithToken((int) $request->input('machine_id'), $request->input('token'));
+        $machineId = (int) $request->input('machine_id');
+        $throttleKey = 'machine-auth:' . ($request->ip() ?? 'unknown') . ':' . $machineId;
+        if (RateLimiter::tooManyAttempts($throttleKey, 20)) {
+            abort(429, 'Too many authentication attempts');
+        }
+
+        $machine = ServerMachine::findWithToken($machineId, $request->input('token'));
 
         if (!$machine || !$machine->is_active) {
+            RateLimiter::hit($throttleKey, 60);
             abort(403, 'Machine not found or disabled');
         }
 
+        RateLimiter::clear($throttleKey);
         $machine->forceFill(['last_seen_at' => now()->timestamp])->saveQuietly();
 
         return $machine;

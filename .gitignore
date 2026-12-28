@@ -33,3 +33,7 @@ compose.host.yaml
 compose.split.yaml
 .scribe
 docs/
+MODULE-AUDIT-TRACKER.md
+.gitignore
+CODE_AUDIT_REPORT.md
+BUGFIX-TRACKER.md
