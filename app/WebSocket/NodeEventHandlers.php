@@ -50,7 +50,7 @@ class NodeEventHandlers
             $data = $data['devices'];
         }
 
-        $affected = $service->replaceNodeDevices($nodeId, $data);
+        $affected = $service->replaceNodeDevicesDeferred($nodeId, $data);
         Redis::sadd('device:push_pending_nodes', $nodeId);
         Log::debug("[WS] Node#{$nodeId} synced devices", ['affected_users' => count($affected)]);
     }
@@ -102,25 +102,30 @@ class NodeEventHandlers
     /**
      * Push full config + users to newly connected node
      */
-    public static function pushFullSync(TcpConnection $conn, Server $node): void
+    public static function pushFullSync(TcpConnection $conn, Server $node): bool
     {
         $nodeId = (int) $node->id;
+        $pendingAt = \App\Services\NodeSyncService::pendingPushAt($nodeId);
 
         // Push config
         $config = ServerService::buildNodeConfig($node);
-        NodeRegistry::send($nodeId, 'sync.config', [
+        $configSent = NodeRegistry::send($nodeId, 'sync.config', [
             'config' => $config,
         ]);
 
         // Push users
         $users = ServerService::getAvailableUsers($node)->toArray();
-        NodeRegistry::send($nodeId, 'sync.users', [
+        $usersSent = NodeRegistry::send($nodeId, 'sync.users', [
             'users' => $users,
         ]);
-        \App\Services\NodeSyncService::clearPendingPush($nodeId);
+        if ($configSent && $usersSent && $pendingAt !== null) {
+            \App\Services\NodeSyncService::clearPendingPush($nodeId, $pendingAt);
+        }
 
         Log::info("[WS] Full sync pushed to node#{$nodeId}", [
             'users' => count($users),
+            'delivered' => $configSent && $usersSent,
         ]);
+        return $configSent && $usersSent;
     }
 }

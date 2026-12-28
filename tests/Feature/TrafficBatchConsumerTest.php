@@ -193,7 +193,7 @@ class TrafficBatchConsumerTest extends TestCase
         $this->artisan('traffic:batches --status')->expectsOutput('Receipts: 1, duplicate requests: 0, conflicts: 0')->assertSuccessful();
     }
 
-    public function test_permanently_failed_task_is_not_redispatched_and_finalizes_the_receipt(): void
+    public function test_permanently_failed_usage_freezes_dependency_and_keeps_receipt_payload(): void
     {
         [$id, , $jobs] = $this->receipt();
         foreach (['user_stat', 'server_stat', 'activity'] as $kind) {
@@ -203,15 +203,19 @@ class TrafficBatchConsumerTest extends TestCase
         $usage = DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'usage')->first();
         $this->assertNotNull($usage->failed_at);
         $this->assertNull($usage->available_at);
-        $this->assertNull(DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'quota_check')->first());
+        $quota = DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'quota_check')->first();
+        $this->assertNotNull($quota);
+        $this->assertNotNull($quota->failed_at);
+        $this->assertNull($quota->available_at);
         $receipt = DB::table('v2_traffic_batches')->find($id);
-        $this->assertNotNull($receipt->completed_at);
-        $this->assertNull($receipt->payload);
+        $this->assertNull($receipt->completed_at);
+        $this->assertNotNull($receipt->payload);
+        $this->assertNotNull($receipt->activity_users);
         $this->assertSame(0, TrafficBatchOutbox::dispatchDue($id));
         $this->assertSame(0, DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->whereNull('failed_at')->count());
     }
 
-    public function test_failed_stage_keeps_sibling_stages_running_until_the_receipt_completes(): void
+    public function test_failed_stage_keeps_sibling_stages_running_and_preserves_receipt_for_audit(): void
     {
         [$id, , $jobs] = $this->receipt();
         $jobs['user_stat']->failed(new RuntimeException('user stat failed'));
@@ -220,8 +224,10 @@ class TrafficBatchConsumerTest extends TestCase
             $jobs[$kind]->handle();
         }
         $receipt = DB::table('v2_traffic_batches')->find($id);
-        $this->assertNotNull($receipt->completed_at);
-        $this->assertNull($receipt->payload);
+        $this->assertNull($receipt->completed_at);
+        $this->assertNotNull($receipt->payload);
+        $this->assertNotNull($receipt->activity_users);
         $this->assertNotNull(DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'user_stat')->value('failed_at'));
+        $this->assertSame(0, TrafficBatchOutbox::dispatchDue($id));
     }
 }

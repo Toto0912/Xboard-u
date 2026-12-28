@@ -126,11 +126,35 @@ class DeviceStateTest extends TestCase
     public function test_websocket_machine_and_single_node_snapshots_share_the_same_contract(): void
     {
         $this->user(1);
+        $service = app(DeviceStateService::class);
         $conn = (new \ReflectionClass(TcpConnection::class))->newInstanceWithoutConstructor();
         NodeEventHandlers::handleDeviceReport($conn, 10, ['devices' => [1 => ['192.0.2.1']]]);
-        $this->assertSame(1, app(DeviceStateService::class)->getDeviceCount(1));
+        $this->assertSame(1, $service->getDeviceCount(1));
+        $this->assertSame(0, (int) User::find(1)->online_count);
+        $this->assertTrue((bool) Redis::sismember(DeviceStateService::PENDING_COUNT_NODES_KEY, '10'));
+
+        $service->flushNodePendingCounts(10);
+        $this->assertSame(1, (int) User::find(1)->online_count);
+        $this->assertFalse((bool) Redis::sismember(DeviceStateService::PENDING_COUNT_NODES_KEY, '10'));
+
         NodeEventHandlers::handleDeviceReport($conn, 10, []);
-        $this->assertSame(0, User::find(1)->online_count);
+        $this->assertSame(0, $service->getDeviceCount(1));
+        $service->flushNodePendingCounts(10);
+        $this->assertSame(0, (int) User::find(1)->online_count);
+    }
+
+    public function test_worker_flushes_deferred_websocket_device_counts(): void
+    {
+        $this->user(1);
+        $conn = (new \ReflectionClass(TcpConnection::class))->newInstanceWithoutConstructor();
+        NodeEventHandlers::handleDeviceReport($conn, 11, ['devices' => [1 => ['192.0.2.1']]]);
+        $this->assertSame(0, (int) User::find(1)->online_count);
+
+        $worker = (new \ReflectionClass(NodeWorker::class))->newInstanceWithoutConstructor();
+        $method = new \ReflectionMethod(NodeWorker::class, 'flushPendingDeviceCounts');
+        $method->invoke($worker);
+        $this->assertSame(1, (int) User::find(1)->online_count);
+        $this->assertFalse((bool) Redis::sismember(DeviceStateService::PENDING_COUNT_NODES_KEY, '11'));
     }
 
     public function test_pre_index_state_is_imported_and_only_target_members_are_read(): void
@@ -230,6 +254,7 @@ class DeviceStateTest extends TestCase
                 $worker->onMessage($conn, json_encode(['event' => 'report.devices',
                     'data' => ['node_id' => $child, 'devices' => [42 => ["192.0.2.$child"]]]]));
             }
+            (new \ReflectionMethod(NodeWorker::class, 'flushPendingDeviceCounts'))->invoke($worker);
             $this->assertEquals(2, $user->fresh()->online_count);
             $cache->put("node_ws_alive:$id", 'new-owner', 60);
             $worker->onMessage($conn, json_encode(['event' => 'pong']));

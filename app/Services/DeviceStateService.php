@@ -13,6 +13,7 @@ class DeviceStateService
 {
     private const PREFIX = 'user_devices:';
     public const TTL = 300;
+    public const PENDING_COUNT_NODES_KEY = 'device:pending_count_nodes';
     private const DB_THROTTLE = 10;
 
     public function setDevices(int $userId, int $nodeId, array $ips): void
@@ -32,6 +33,11 @@ class DeviceStateService
         return $this->writeSnapshot($nodeId, $devices, true);
     }
 
+    public function replaceNodeDevicesDeferred(int $nodeId, array $devices): array
+    {
+        return $this->writeSnapshot($nodeId, $devices, true, true);
+    }
+
     public function clearAllNodeDevices(int $nodeId): array
     {
         return $this->replaceNodeDevices($nodeId, []);
@@ -46,7 +52,7 @@ class DeviceStateService
     private function readyKey(int $id): string { return "node_devices:indexed:{$id}"; }
     private function pendingKey(int $id): string { return "node_devices:pending:{$id}"; }
 
-    private function writeSnapshot(int $nodeId, array $devices, bool $complete): array
+    private function writeSnapshot(int $nodeId, array $devices, bool $complete, bool $deferPersist = false): array
     {
         $this->ensureNodeIndex($nodeId);
         $normalized = [];
@@ -63,14 +69,32 @@ class DeviceStateService
             json_encode((object) $normalized, JSON_THROW_ON_ERROR));
         $affected = json_decode($result, true, 512, JSON_THROW_ON_ERROR);
         $pending = $affected['pending'];
-        // Retry failed SQL writes. An old request may acknowledge only its own
-        // revision, never a newer overlapping report from the same node.
-        $this->persistCounts(array_map('intval', array_keys($pending)));
         if ($pending !== []) {
-            Redis::eval($this->script('device-ack'), 1, $this->pendingKey($nodeId),
-                json_encode((object) $pending, JSON_THROW_ON_ERROR));
+            if ($deferPersist) {
+                Redis::sadd(self::PENDING_COUNT_NODES_KEY, (string) $nodeId);
+            } else {
+                $this->persistCounts(array_map('intval', array_keys($pending)));
+                Redis::eval($this->script('device-ack'), 1, $this->pendingKey($nodeId),
+                    json_encode((object) $pending, JSON_THROW_ON_ERROR));
+            }
         }
         return array_map('intval', $affected['users']);
+    }
+
+    public function flushNodePendingCounts(int $nodeId): void
+    {
+        $key = $this->pendingKey($nodeId);
+        $pending = Redis::hgetall($key);
+        if (!is_array($pending) || $pending === []) {
+            Redis::srem(self::PENDING_COUNT_NODES_KEY, (string) $nodeId);
+            return;
+        }
+        $this->persistCounts(array_map('intval', array_keys($pending)));
+        Redis::eval($this->script('device-ack'), 1, $key,
+            json_encode((object) $pending, JSON_THROW_ON_ERROR));
+        if ((int) Redis::hlen($key) === 0) {
+            Redis::srem(self::PENDING_COUNT_NODES_KEY, (string) $nodeId);
+        }
     }
 
     /** Reads only users indexed under this node, not every user in Redis. */

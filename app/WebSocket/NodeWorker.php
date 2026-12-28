@@ -117,6 +117,30 @@ class NodeWorker
 
         $this->schedule(10, fn () => $this->publishPendingDeviceStates());
         $this->schedule(10, fn () => $this->publishPendingNodeSyncs());
+        $this->schedule(1, fn () => $this->flushPendingDeviceCounts());
+    }
+
+    private function flushPendingDeviceCounts(): void
+    {
+        try {
+            $nodeIds = Redis::smembers(DeviceStateService::PENDING_COUNT_NODES_KEY);
+        } catch (\Throwable $error) {
+            Log::warning('[WS] Deferred device count queue unavailable', ['exception' => $error::class]);
+            return;
+        }
+        if (!is_array($nodeIds) || $nodeIds === []) return;
+        $service = app(DeviceStateService::class);
+        foreach ($nodeIds as $nodeId) {
+            $nodeId = (int) $nodeId;
+            if ($nodeId <= 0) continue;
+            try {
+                $service->flushNodePendingCounts($nodeId);
+            } catch (\Throwable $error) {
+                Log::warning('[WS] Deferred device count flush failed', [
+                    'node_id' => $nodeId, 'exception' => $error::class,
+                ]);
+            }
+        }
     }
 
     private function publishPendingNodeSyncs(): void
@@ -135,7 +159,6 @@ class NodeWorker
                 continue;
             }
             NodeEventHandlers::pushFullSync($conn, $node);
-            NodeSyncService::clearPendingPush($nodeId);
         }
     }
 

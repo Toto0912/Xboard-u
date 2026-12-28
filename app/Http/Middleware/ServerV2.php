@@ -7,6 +7,7 @@ use App\Models\Server as ServerModel;
 use App\Models\ServerMachine;
 use App\Services\ServerService;
 use Closure;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
@@ -19,13 +20,16 @@ class ServerV2
         if ($request->filled('machine_id')) {
             $this->authenticateByMachine($request);
         } else {
-            $this->authenticateByServerToken($request);
+            $response = $this->authenticateByServerToken($request);
+            if ($response !== null) {
+                return $response;
+            }
         }
 
         return $next($request);
     }
 
-    private function authenticateByServerToken(Request $request): void
+    private function authenticateByServerToken(Request $request): ?JsonResponse
     {
         $isHandshake = $request->is('*/server/handshake') || $request->is('api/v2/server/handshake');
 
@@ -43,7 +47,7 @@ class ServerV2
 
         $nodeId = $request->input('node_id');
         if ($nodeId === null || $nodeId === '') {
-            return;
+            return null;
         }
 
         $serverInfo = ServerService::getServer($nodeId);
@@ -51,10 +55,13 @@ class ServerV2
             throw new ApiException('Server does not exist');
         }
         if (!$serverInfo->enabled) {
-            throw new ApiException('Node is disabled', 403);
+            return response()->json(['message' => 'Node is disabled'], 410, [
+                'X-Xboard-Node-State' => 'revoked', 'Cache-Control' => 'no-store',
+            ]);
         }
 
         $request->attributes->set('node_info', $serverInfo);
+        return null;
     }
 
     private function authenticateByMachine(Request $request): void

@@ -299,16 +299,19 @@ class StatController extends Controller
             'user_id' => 'required|integer'
         ]);
 
+        $retentionStart = TrafficArchiveService::detailRetentionStart();
         $pageSize = $request->input('pageSize', 10);
         $records = StatUser::orderBy('record_at', 'DESC')
             ->where('user_id', $request->input('user_id'))
             ->where('record_type', 'd')
+            ->where('record_at', '>=', $retentionStart)
             ->paginate($pageSize);
 
         $data = $records->items();
         return [
             'data' => $data,
             'total' => $records->total(),
+            'retention_start' => $retentionStart,
         ];
     }
 
@@ -462,53 +465,39 @@ class StatController extends Controller
         ]);
 
         $type = $request->input('type');
-        $startDate = $request->input('start_time', strtotime('-7 days'));
-        $endDate = $request->input('end_time', time());
-        $previousStartDate = $startDate - ($endDate - $startDate);
-        $previousEndDate = $startDate;
+        $requestedStart = (int) $request->input('start_time', strtotime('-7 days'));
+        $endDate = (int) $request->input('end_time', time());
+        $retentionStart = TrafficArchiveService::detailRetentionStart();
+        $startDate = max($requestedStart, $retentionStart);
+        $previousStartDate = $requestedStart - ($endDate - $requestedStart);
+        $previousEndDate = $requestedStart;
+        $previousStart = max($previousStartDate, $retentionStart);
+        $hasPrevious = $previousEndDate > $previousStart;
 
-        if ($type === 'node') {
-            // Get node traffic data
-            $currentData = StatServer::selectRaw('server_id as id, SUM(u + d) as value')
+        $model = $type === 'node' ? StatServer::class : StatUser::class;
+        $column = $type === 'node' ? 'server_id' : 'user_id';
+
+        $currentData = $startDate <= $endDate
+            ? $model::selectRaw("{$column} as id, SUM(u + d) as value")
                 ->where('record_type', 'd')
                 ->where('record_at', '>=', $startDate)
                 ->where('record_at', '<=', $endDate)
-                ->groupBy('server_id')
+                ->groupBy($column)
                 ->orderBy('value', 'DESC')
                 ->limit(10)
-                ->get();
-
-            // Get previous period data for comparison
-            $previousData = StatServer::selectRaw('server_id as id, SUM(u + d) as value')
-                ->where('record_type', 'd')
-                ->where('record_at', '>=', $previousStartDate)
-                ->where('record_at', '<', $previousEndDate)
-                ->whereIn('server_id', $currentData->pluck('id'))
-                ->groupBy('server_id')
                 ->get()
-                ->keyBy('id');
+            : collect();
 
-        } else {
-            // Get user traffic data
-            $currentData = StatUser::selectRaw('user_id as id, SUM(u + d) as value')
+        $previousData = ($hasPrevious && $currentData->isNotEmpty())
+            ? $model::selectRaw("{$column} as id, SUM(u + d) as value")
                 ->where('record_type', 'd')
-                ->where('record_at', '>=', $startDate)
-                ->where('record_at', '<=', $endDate)
-                ->groupBy('user_id')
-                ->orderBy('value', 'DESC')
-                ->limit(10)
-                ->get();
-
-            // Get previous period data for comparison
-            $previousData = StatUser::selectRaw('user_id as id, SUM(u + d) as value')
-                ->where('record_type', 'd')
-                ->where('record_at', '>=', $previousStartDate)
+                ->where('record_at', '>=', $previousStart)
                 ->where('record_at', '<', $previousEndDate)
-                ->whereIn('user_id', $currentData->pluck('id'))
-                ->groupBy('user_id')
+                ->whereIn($column, $currentData->pluck('id'))
+                ->groupBy($column)
                 ->get()
-                ->keyBy('id');
-        }
+                ->keyBy('id')
+            : collect();
 
         $result = [];
         $ids = $currentData->pluck('id');
@@ -532,7 +521,9 @@ class StatController extends Controller
 
         return [
             'timestamp' => date('c'),
-            'data' => $result
+            'data' => $result,
+            'retention_start' => $retentionStart,
+            'truncated' => $requestedStart < $retentionStart,
         ];
     }
 }

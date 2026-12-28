@@ -6,6 +6,7 @@ use App\Models\Server;
 use App\Services\Plugin\HookManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -79,16 +80,71 @@ class TrafficBatchHookBoundaryTest extends TestCase
 
     public function test_duplicate_arriving_while_the_receipt_is_pending_gets_a_retryable_status(): void
     {
+        $receiptId = $this->pendingReceipt();
+        Cache::put("traffic_batch_lease:{$receiptId}", 'other-worker', 120);
+
+        $this->postJson(self::URL, $this->payload())->assertStatus(503);
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 0);
+    }
+
+    public function test_abandoned_pending_receipt_is_taken_over_after_the_lease_expires(): void
+    {
+        $receiptId = $this->pendingReceipt();
+        Cache::put("traffic_batch_lease:{$receiptId}", 'crashed-worker', 120);
+
+        $this->postJson(self::URL, $this->payload())->assertStatus(503);
+        $this->travel(121)->seconds();
+        $this->postJson(self::URL, $this->payload())->assertOk();
+
+        $receipt = DB::table('v2_traffic_batches')->where('id', $receiptId)->first();
+        $this->assertNotNull($receipt->payload);
+        $this->assertSame(0, (int) $receipt->duplicate_count);
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 5);
+    }
+
+    public function test_pending_receipt_with_a_different_digest_is_a_conflict(): void
+    {
+        $this->pendingReceipt();
+
+        $this->postJson(self::URL, array_replace($this->payload(), ['traffic' => [[1, 5, 8]]]))
+            ->assertStatus(409);
+        $this->assertSame(1, (int) DB::table('v2_traffic_batches')->value('conflict_count'));
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 0);
+    }
+
+    public function test_stale_owner_cannot_write_after_its_lease_is_taken_over(): void
+    {
+        $steal = true;
+        HookManager::registerFilter('traffic.process.before', function ($input) use (&$steal) {
+            if ($steal) {
+                $id = DB::table('v2_traffic_batches')->value('id');
+                Cache::put("traffic_batch_lease:{$id}", 'thief', 120);
+            }
+            return $input;
+        });
+
+        $this->postJson(self::URL, $this->payload())->assertStatus(409);
+        $receipt = DB::table('v2_traffic_batches')->first();
+        $this->assertNull($receipt->payload);
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 0);
+
+        $steal = false;
+        Cache::put("traffic_batch_lease:{$receipt->id}", 'other-owner', 120);
+        $this->travel(121)->seconds();
+        $this->postJson(self::URL, $this->payload())->assertOk();
+        $this->assertNotNull(DB::table('v2_traffic_batches')->where('id', $receipt->id)->value('payload'));
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 5);
+    }
+
+    private function pendingReceipt(): int
+    {
         $received = time();
-        DB::table('v2_traffic_batches')->insert([
+        return DB::table('v2_traffic_batches')->insertGetId([
             'server_id' => $this->node->id, 'batch_id' => self::UUID,
             'digest' => hash('sha256', json_encode([1 => [5, 7]])),
             'source' => 'client', 'received_at' => $received, 'record_at' => $received,
             'activity_type' => $this->node->type, 'stat_server_id' => $this->node->id,
             'protocol' => $this->node->type, 'rate' => 0,
         ]);
-
-        $this->postJson(self::URL, $this->payload())->assertStatus(503);
-        $this->assertDatabaseCount('v2_traffic_batch_tasks', 0);
     }
 }

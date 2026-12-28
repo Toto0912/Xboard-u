@@ -10,6 +10,11 @@ final class TrafficArchiveService
 {
     public const TABLE = 'v2_stat_traffic_archive';
 
+    public static function detailRetentionStart(?int $now = null): int
+    {
+        return strtotime('-2 month', $now ?? time());
+    }
+
     /** Move old daily server statistics into a compact, permanent site-wide archive.
      * Row locks and a single transaction preserve late arriving traffic increments.
      */

@@ -260,6 +260,12 @@ class StatisticalService
             $startAt = $times[0];
             $endAt = $times[1];
         }
+        $startAt = (int) $startAt;
+        $retentionStart = TrafficArchiveService::detailRetentionStart();
+        if ($startAt < $retentionStart && DB::table(TrafficArchiveService::TABLE)
+                ->where('record_at', '>=', $startAt)->where('record_at', '<', $retentionStart)->exists()) {
+            $startAt = $retentionStart;
+        }
 
         $statistics = Server::whereHas(
             'stats',
@@ -325,7 +331,7 @@ class StatisticalService
             DB::raw('sum(u) + sum(d) as total')
         ])
             ->where('record_type', 'd')
-            ->where('record_at', '>=', $this->startAt)
+            ->where('record_at', '>=', max((int) $this->startAt, TrafficArchiveService::detailRetentionStart()))
             ->where('record_at', '<', $this->endAt)
             ->groupBy('user_id')
             ->orderBy('total', 'DESC')
@@ -350,7 +356,7 @@ class StatisticalService
             DB::raw('sum(u) + sum(d) as total')
         ])
             ->where('record_type', 'd')
-            ->where('record_at', '>=', $this->startAt)
+            ->where('record_at', '>=', max((int) $this->startAt, TrafficArchiveService::detailRetentionStart()))
             ->where('record_at', '<', $this->endAt)
             ->groupBy('server_id', 'server_type')
             ->orderBy('total', 'DESC')

@@ -95,9 +95,11 @@ class NodeRegistry
             'data' => $data,
             'timestamp' => time(),
         ]);
+        if ($payload === false) {
+            return false;
+        }
 
-        $conn->send($payload);
-        return true;
+        return $conn->send($payload) !== false;
     }
 
     /**
@@ -138,9 +140,11 @@ class NodeRegistry
             'data' => $data,
             'timestamp' => time(),
         ]);
+        if ($payload === false) {
+            return false;
+        }
 
-        $conn->send($payload);
-        return true;
+        return $conn->send($payload) !== false;
     }
 
     /**

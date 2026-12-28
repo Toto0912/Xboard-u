@@ -56,14 +56,22 @@ class DisabledNodeTest extends TestCase
         $disabled = $this->node(['enabled' => false]);
         $auth = ['token' => self::TOKEN, 'node_id' => $disabled->id];
 
-        $this->postJson('/api/v2/server/handshake', $auth)->assertStatus(403)->assertJson(['message' => 'Node is disabled']);
-        $this->postJson('/api/v2/server/report', $auth)->assertStatus(403);
-        $this->getJson('/api/v2/server/config?' . http_build_query($auth))->assertStatus(403);
-        $this->getJson('/api/v2/server/user?' . http_build_query($auth))->assertStatus(403);
+        $this->postJson('/api/v2/server/handshake', $auth)->assertStatus(410)
+            ->assertHeader('X-Xboard-Node-State', 'revoked')
+            ->assertJson(['message' => 'Node is disabled']);
+        $this->postJson('/api/v2/server/report', $auth)
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked');
+        $this->getJson('/api/v2/server/config?' . http_build_query($auth))
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked');
+        $this->getJson('/api/v2/server/user?' . http_build_query($auth))
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked');
         $this->getJson('/api/v1/server/UniProxy/config?' . http_build_query($auth))
-            ->assertStatus(403)->assertJson(['message' => 'Node is disabled']);
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked')
+            ->assertJson(['message' => 'Node is disabled']);
+        $this->getJson('/api/v1/server/UniProxy/user?' . http_build_query($auth))
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked');
         $this->postJson('/api/v1/server/UniProxy/alive?' . http_build_query($auth), [1 => ['192.0.2.1']])
-            ->assertStatus(403);
+            ->assertStatus(410)->assertHeader('X-Xboard-Node-State', 'revoked');
 
         $enabled = $this->node(['code' => 'enabled-code']);
         $this->getJson('/api/v1/server/UniProxy/config?node_id=enabled-code&token=' . self::TOKEN)->assertOk();

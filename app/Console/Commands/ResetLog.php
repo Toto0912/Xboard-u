@@ -31,8 +31,9 @@ class ResetLog extends Command
      */
     public function handle()
     {
-        StatUser::where('record_at', '<', strtotime('-2 month', time()))->delete();
-        app(TrafficArchiveService::class)->archiveBefore(strtotime('-2 month', time()));
+        $cutoff = TrafficArchiveService::detailRetentionStart();
+        StatUser::where('record_at', '<', $cutoff)->delete();
+        app(TrafficArchiveService::class)->archiveBefore($cutoff);
         AdminAuditLog::where('created_at', '<', strtotime('-3 month', time()))->delete();
     }
 }

@@ -238,11 +238,26 @@ class ServerService
         $cacheTime = max(300, (int) admin_setting('server_push_interval', 60) * 3);
         $nodeType = $node->type;
         $nodeId = $node->id;
+        $snapshotKey = "node_online_conn_snapshot:{$nodeType}:{$nodeId}";
+        $current = [];
 
         foreach ($online as $uid => $conn) {
+            if (filter_var($uid, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
+                continue;
+            }
+            $uid = (int) $uid;
+            $current[$uid] = (int) $conn;
             $cacheKey = CacheKey::get("USER_ONLINE_CONN_{$nodeType}_{$nodeId}", $uid);
             Cache::put($cacheKey, (int) $conn, $cacheTime);
         }
+
+        $previous = Cache::get($snapshotKey);
+        if (is_array($previous)) {
+            foreach (array_diff(array_map('intval', $previous), array_keys($current)) as $uid) {
+                Cache::forget(CacheKey::get("USER_ONLINE_CONN_{$nodeType}_{$nodeId}", $uid));
+            }
+        }
+        Cache::put($snapshotKey, array_keys($current), $cacheTime);
     }
 
     /**

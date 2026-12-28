@@ -72,7 +72,7 @@ class ProcessTrafficBatchTask implements ShouldQueue
             }
 
             $currentTask->delete();
-            if (!(clone $tasks)->whereNull('failed_at')->exists()) {
+            if (!(clone $tasks)->exists()) {
                 $receiptQuery->update(['completed_at' => time(), 'payload' => null, 'activity_users' => null]);
             }
             return $task->kind === 'usage';
@@ -92,18 +92,15 @@ class ProcessTrafficBatchTask implements ShouldQueue
                 return;
             }
             $now = time();
+            $task = DB::table('v2_traffic_batch_tasks')->where('receipt_id', $this->receiptId)
+                ->where('id', $this->taskId)->first(['kind']);
             DB::table('v2_traffic_batch_tasks')->where('receipt_id', $this->receiptId)
                 ->where('id', $this->taskId)->whereNull('failed_at')
                 ->update(['failed_at' => $now, 'available_at' => null]);
-            // Downstream stages that were never unlocked cannot run without this one.
-            DB::table('v2_traffic_batch_tasks')->where('receipt_id', $this->receiptId)
-                ->whereNull('failed_at')->whereNull('available_at')->delete();
-            $remaining = DB::table('v2_traffic_batch_tasks')->where('receipt_id', $this->receiptId)
-                ->whereNull('failed_at')->exists();
-            if (!$remaining) {
-                DB::table('v2_traffic_batches')->where('id', $this->receiptId)
-                    ->whereNull('completed_at')
-                    ->update(['completed_at' => $now, 'payload' => null, 'activity_users' => null]);
+            if ($task && $task->kind === 'usage') {
+                DB::table('v2_traffic_batch_tasks')->where('receipt_id', $this->receiptId)
+                    ->where('kind', 'quota_check')->whereNull('failed_at')
+                    ->update(['failed_at' => $now, 'available_at' => null]);
             }
         }, 3);
 

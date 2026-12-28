@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Server;
 use App\Services\Plugin\HookManager;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -15,6 +16,7 @@ final class TrafficBatchReceiver
     public const SOURCE_CLIENT = 'client';
     // The existing daily stat tables store user_id and server_id as signed INTEGER.
     private const MAX_STAT_ID = 2147483647;
+    private const RECEIPT_LEASE_TTL = 120;
 
     public function accept(Server $node, mixed $batchId, mixed $rows): string
     {
@@ -34,36 +36,59 @@ final class TrafficBatchReceiver
         $received = now()->toImmutable();
 
         $key = ['server_id' => $node->id, 'batch_id' => $batchId];
-        // The unique insert serializes duplicate submissions before any traffic filters execute.
-        // The receipt is only reserved here; hooks run after this transaction so they never hold its row lock.
-        [$receiptId, $conflict, $pending] = DB::transaction(function () use ($node, $key, $digest, $received) {
-            $receipts = DB::table('v2_traffic_batches');
-            $inserted = $receipts->insertOrIgnore($key + [
-                'source' => self::SOURCE_CLIENT, 'digest' => $digest, 'received_at' => $received->timestamp,
-                'record_at' => $received->startOfDay()->timestamp,
-                'activity_type' => $node->type, 'stat_server_id' => $node->id,
-                'protocol' => $node->type, 'rate' => 0,
-            ]);
-            $receipt = $receipts->where($key)->lockForUpdate()->first(['id', 'digest', 'payload', 'completed_at']);
-            if (!$receipt) {
-                throw new \RuntimeException('Traffic receipt could not be reserved');
-            }
-            if (!$inserted) {
-                if ($receipt->payload === null && $receipt->completed_at === null) {
-                    return [null, false, true];
+        $owner = Str::random(32);
+        $claimedReceiptId = null;
+        try {
+            // The unique insert serializes duplicate submissions before any traffic filters execute.
+            // The receipt is only reserved here; hooks run after this transaction so they never hold its row lock.
+            [$receiptId, $conflict, $pending] = DB::transaction(function () use ($node, $key, $digest, $received, $owner, &$claimedReceiptId) {
+                $receipts = DB::table('v2_traffic_batches');
+                $inserted = $receipts->insertOrIgnore($key + [
+                    'source' => self::SOURCE_CLIENT, 'digest' => $digest, 'received_at' => $received->timestamp,
+                    'record_at' => $received->startOfDay()->timestamp,
+                    'activity_type' => $node->type, 'stat_server_id' => $node->id,
+                    'protocol' => $node->type, 'rate' => 0,
+                ]);
+                $receipt = $receipts->where($key)->lockForUpdate()->first(['id', 'digest', 'payload', 'completed_at']);
+                if (!$receipt) {
+                    throw new \RuntimeException('Traffic receipt could not be reserved');
                 }
-                $conflict = !hash_equals($receipt->digest, $digest);
-                $receipts->increment($conflict ? 'conflict_count' : 'duplicate_count');
-                return [null, $conflict, false];
+                if (!$inserted) {
+                    if ($receipt->payload === null && $receipt->completed_at === null) {
+                        if (!hash_equals($receipt->digest, $digest)) {
+                            $receipts->increment('conflict_count');
+                            return [null, true, false];
+                        }
+                        $leaseKey = self::leaseKey((int) $receipt->id);
+                        if (Cache::get($leaseKey) !== null) {
+                            return [null, false, true];
+                        }
+                        Cache::put($leaseKey, $owner, self::RECEIPT_LEASE_TTL);
+                        $claimedReceiptId = (int) $receipt->id;
+                        return [$claimedReceiptId, false, false];
+                    }
+                    $conflict = !hash_equals($receipt->digest, $digest);
+                    $receipts->increment($conflict ? 'conflict_count' : 'duplicate_count');
+                    return [null, $conflict, false];
+                }
+                $receiptId = (int) $receipt->id;
+                Cache::put(self::leaseKey($receiptId), $owner, self::RECEIPT_LEASE_TTL);
+                $claimedReceiptId = $receiptId;
+                return [$receiptId, false, false];
+            }, 3);
+        } catch (\Throwable $e) {
+            if ($claimedReceiptId !== null && Cache::get(self::leaseKey($claimedReceiptId)) === $owner) {
+                Cache::forget(self::leaseKey($claimedReceiptId));
             }
-            return [$receipt->id, false, false];
-        }, 3);
+            throw $e;
+        }
         abort_if($pending, 503, 'Traffic batch is still being processed');
         abort_if($conflict, 409, 'Batch ID already received with different traffic');
         if ($receiptId === null) {
             return $batchId;
         }
 
+        $leaseLost = false;
         try {
             $server = $node->toArray();
             $server['rate'] = $node->getCurrentRate($received);
@@ -83,7 +108,11 @@ final class TrafficBatchReceiver
             $payload = json_encode($usage, JSON_THROW_ON_ERROR);
             $activityUsers = json_encode(ServerTrafficActivity::activeUsers($data), JSON_THROW_ON_ERROR);
 
-            DB::transaction(function () use ($receiptId, $received, $rate, $protocol, $server, $up, $down, $payload, $activityUsers) {
+            DB::transaction(function () use ($receiptId, $received, $rate, $protocol, $server, $up, $down, $payload, $activityUsers, $owner, &$leaseLost) {
+                if (Cache::get(self::leaseKey($receiptId)) !== $owner) {
+                    $leaseLost = true;
+                    abort(409, 'Traffic batch lease was taken over');
+                }
                 DB::table('v2_traffic_batches')->where('id', $receiptId)->update([
                     'rate' => $rate, 'protocol' => $protocol, 'stat_server_id' => $server['id'],
                     'raw_u' => $up, 'raw_d' => $down,
@@ -93,9 +122,15 @@ final class TrafficBatchReceiver
                 $this->stageTasks($receiptId, $received->timestamp, true);
             }, 3);
         } catch (\Throwable $e) {
-            DB::table('v2_traffic_batches')->where('id', $receiptId)
-                ->whereNull('payload')->whereNull('completed_at')->delete();
+            if (!$leaseLost && Cache::get(self::leaseKey($receiptId)) === $owner) {
+                DB::table('v2_traffic_batches')->where('id', $receiptId)
+                    ->whereNull('payload')->whereNull('completed_at')->delete();
+                Cache::forget(self::leaseKey($receiptId));
+            }
             throw $e;
+        }
+        if (Cache::get(self::leaseKey($receiptId)) === $owner) {
+            Cache::forget(self::leaseKey($receiptId));
         }
         DB::afterCommit(fn () => $this->dispatchReceipt($receiptId));
         return $batchId;
@@ -145,6 +180,11 @@ final class TrafficBatchReceiver
             }
         }, 3);
         return true;
+    }
+
+    private static function leaseKey(int $receiptId): string
+    {
+        return "traffic_batch_lease:{$receiptId}";
     }
 
     private function stageTasks(int $receiptId, int $receivedAt, bool $withActivity): void

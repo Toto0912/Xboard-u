@@ -32,9 +32,23 @@ class NodeSyncService
         Log::info('[NodePush] Deferred sync for node', ['node_id' => $nodeId, 'reason' => $reason]);
     }
 
-    public static function clearPendingPush(int $nodeId): void
+    public static function pendingPushAt(int $nodeId): ?string
     {
         try {
+            $value = Redis::hget(self::PENDING_PUSH_KEY, (string) $nodeId);
+            return is_string($value) && $value !== '' ? $value : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    public static function clearPendingPush(int $nodeId, ?string $expectedQueuedAt = null): void
+    {
+        try {
+            if ($expectedQueuedAt !== null
+                && (string) Redis::hget(self::PENDING_PUSH_KEY, (string) $nodeId) !== $expectedQueuedAt) {
+                return;
+            }
             Redis::hdel(self::PENDING_PUSH_KEY, (string) $nodeId);
         } catch (\Throwable $e) {
             Log::warning('[NodePush] Failed to clear pending push', [
