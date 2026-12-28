@@ -87,16 +87,16 @@ class PaymentModuleAuditTest extends TestCase
         ]);
     }
 
-    public function test_drop_rejects_referenced_channels_and_deletes_unreferenced_ones(): void
+    public function test_referenced_channels_can_be_deleted_and_order_keeps_channel_name(): void
     {
         $root = $this->root();
         $referenced = $this->payment(['name' => '使用中']);
         $order = $this->order($referenced);
+        $order->update(['payment_name' => '使用中']);
 
-        $this->postJson($root.'/drop', ['id' => $referenced->id])
-            ->assertStatus(400)
-            ->assertJsonPath('message', '该支付方式已被订单或支付记录引用，无法删除，请改为停用');
-        $this->assertDatabaseHas('v2_payment', ['id' => $referenced->id]);
+        $this->postJson($root.'/drop', ['id' => $referenced->id])->assertOk()->assertJsonPath('data', true);
+        $this->assertDatabaseMissing('v2_payment', ['id' => $referenced->id]);
+        $this->assertSame('使用中', $order->fresh()->payment_name);
 
         $byAttempt = $this->payment(['name' => '报价引用']);
         OrderPaymentAttempt::create([
@@ -106,8 +106,8 @@ class PaymentModuleAuditTest extends TestCase
             'handling_amount' => null,
             'created_at' => time(),
         ]);
-        $this->postJson($root.'/drop', ['id' => $byAttempt->id])->assertStatus(400);
-        $this->assertDatabaseHas('v2_payment', ['id' => $byAttempt->id]);
+        $this->postJson($root.'/drop', ['id' => $byAttempt->id])->assertOk();
+        $this->assertDatabaseMissing('v2_payment', ['id' => $byAttempt->id]);
 
         $byReceipt = $this->payment(['name' => '回执引用']);
         DB::table('v2_order_payment_receipts')->insert([
@@ -116,8 +116,8 @@ class PaymentModuleAuditTest extends TestCase
             'callback_no' => 'tx-1', 'kind' => 'applied', 'expected_amount' => 1000,
             'verified_amount' => 1000, 'quote_currency' => null, 'received_at' => time(),
         ]);
-        $this->postJson($root.'/drop', ['id' => $byReceipt->id])->assertStatus(400);
-        $this->assertDatabaseHas('v2_payment', ['id' => $byReceipt->id]);
+        $this->postJson($root.'/drop', ['id' => $byReceipt->id])->assertOk();
+        $this->assertDatabaseMissing('v2_payment', ['id' => $byReceipt->id]);
 
         $byCancelled = $this->payment(['name' => '取消单到账引用']);
         DB::table('v2_cancelled_order_payments')->insert([
@@ -125,8 +125,8 @@ class PaymentModuleAuditTest extends TestCase
             'reference_hash' => str_repeat('b', 64), 'transaction_no' => 'tx-2', 'callback_no' => 'tx-2',
             'expected_amount' => 1000, 'received_at' => time(),
         ]);
-        $this->postJson($root.'/drop', ['id' => $byCancelled->id])->assertStatus(400);
-        $this->assertDatabaseHas('v2_payment', ['id' => $byCancelled->id]);
+        $this->postJson($root.'/drop', ['id' => $byCancelled->id])->assertOk();
+        $this->assertDatabaseMissing('v2_payment', ['id' => $byCancelled->id]);
 
         $unused = $this->payment(['name' => '未使用']);
         $this->postJson($root.'/drop', ['id' => $unused->id])->assertOk()->assertJsonPath('data', true);
@@ -175,7 +175,7 @@ class PaymentModuleAuditTest extends TestCase
         $this->assertSame(2, (int) $first->fresh()->sort);
     }
 
-    public function test_save_validates_config_notify_domain_and_locks_gateway_type(): void
+    public function test_save_validates_config_notify_domain_and_allows_channel_changes(): void
     {
         $root = $this->root();
         admin_setting(['app_url' => 'https://panel.example.test']);
@@ -204,13 +204,15 @@ class PaymentModuleAuditTest extends TestCase
         $this->postJson($root.'/save', ['id' => $payment->id, 'config' => ['pid' => 1001, 'key' => 'secret']] + $payload)
             ->assertOk();
         $this->postJson($root.'/save', ['id' => $payment->id, 'config' => ['pid' => 1001, 'key' => 'rotated']] + $payload)
-            ->assertStatus(409);
-        $this->assertSame('secret', $payment->fresh()->config['key']);
+            ->assertOk();
+        $this->assertSame('rotated', $payment->fresh()->config['key']);
 
         $this->postJson($root.'/save', ['id' => $payment->id, 'payment' => 'MGate'] + $payload)
-            ->assertStatus(422)
-            ->assertJsonPath('message', '已保存的支付方式不允许修改网关类型，请新建支付方式');
-        $this->assertSame('EPay', $payment->fresh()->payment);
+            ->assertOk();
+        $this->assertSame('MGate', $payment->fresh()->payment);
+        $this->postJson($root.'/save', ['id' => $payment->id, 'payment' => 'UnknownGateway'] + $payload)
+            ->assertStatus(422);
+        $this->assertSame('MGate', $payment->fresh()->payment);
 
         $this->postJson($root.'/save', ['payment' => 'UnknownGateway'] + $payload)->assertStatus(422);
         $this->postJson($root.'/save', ['name' => str_repeat('长', 256)] + $payload)->assertUnprocessable();

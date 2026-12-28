@@ -98,6 +98,21 @@ class PaymentAttemptTest extends TestCase
         return $this->postJson('/api/v1/guest/payment/notify/'.$p->payment.'/'.$p->uuid, $message);
     }
 
+    public function test_order_keeps_selected_channel_name_after_channel_is_renamed_or_deleted(): void
+    {
+        $this->checkout($this->a);
+        $this->assertSame('channel-a', $this->order->fresh()->payment_name);
+
+        $this->a->update(['name' => 'renamed-channel']);
+        $this->assertSame('channel-a', $this->order->fresh()->payment_name);
+
+        DB::table('v2_order_payment_attempts')->where('payment_id', $this->a->id)->delete();
+        $this->a->delete();
+        $order = $this->order->fresh();
+        $this->assertSame('channel-a', $order->payment_name);
+        $this->assertSame($this->a->id, $order->payment_id);
+    }
+
     public function test_first_gateway_receipt_after_switch_settles_at_original_quote(): void
     {
         $first = $this->checkout($this->a);

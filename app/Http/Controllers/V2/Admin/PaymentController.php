@@ -124,19 +124,14 @@ class PaymentController extends Controller
             if ($id === null) {
                 return $this->fail([400202, '支付方式不存在']);
             }
+            if (!in_array($params['payment'], $this->availablePaymentMethods(), true)) {
+                return $this->fail([422, '不支持的支付方式']);
+            }
             try {
                 return DB::transaction(function () use ($id, $params) {
                     $payment = Payment::lockForUpdate()->find($id);
                     if (!$payment) {
                         return $this->fail([400202, '支付方式不存在']);
-                    }
-                    if ($params['payment'] !== $payment->payment) {
-                        return $this->fail([422, '已保存的支付方式不允许修改网关类型，请新建支付方式']);
-                    }
-                    if ($payment->payment === 'EPay'
-                        && $this->epayCredentialsChanged($payment, $params['config'])
-                        && $this->paymentHasReferences($id)) {
-                        return $this->fail([409, '该易支付渠道已有支付记录，请新建渠道并保留旧渠道用于回调']);
                     }
                     if (!$payment->update($params)) {
                         throw new \RuntimeException('Payment update failed.');
@@ -174,9 +169,6 @@ class PaymentController extends Controller
                 $payment = Payment::lockForUpdate()->find($id);
                 if (!$payment) {
                     return $this->fail([400202, '支付方式不存在']);
-                }
-                if ($this->paymentHasReferences($id)) {
-                    return $this->fail([400, '该支付方式已被订单或支付记录引用，无法删除，请改为停用']);
                 }
                 if (!$payment->delete()) {
                     return $this->fail([500, '删除失败']);
@@ -225,29 +217,6 @@ class PaymentController extends Controller
             PaymentService::getAllPaymentMethodNames(),
             self::CORE_PAYMENT_METHODS
         )));
-    }
-
-    private function epayCredentialsChanged(Payment $payment, array $config): bool
-    {
-        $old = $payment->config ?? [];
-        $oldPid = $old['pid'] ?? null;
-        $newPid = $config['pid'] ?? null;
-        if (is_int($oldPid)) {
-            $oldPid = (string) $oldPid;
-        }
-        if (is_int($newPid)) {
-            $newPid = (string) $newPid;
-        }
-
-        return $oldPid !== $newPid || ($old['key'] ?? null) !== ($config['key'] ?? null);
-    }
-
-    private function paymentHasReferences(int $paymentId): bool
-    {
-        return DB::table('v2_order')->where('payment_id', $paymentId)->exists()
-            || DB::table('v2_order_payment_attempts')->where('payment_id', $paymentId)->exists()
-            || DB::table('v2_order_payment_receipts')->where('payment_id', $paymentId)->exists()
-            || DB::table('v2_cancelled_order_payments')->where('payment_id', $paymentId)->exists();
     }
 
     private function normalizeNotifyDomain(string $domain): ?string

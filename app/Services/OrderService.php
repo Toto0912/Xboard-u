@@ -543,6 +543,12 @@ class OrderService
                         $order->handling_amount = null;
                     }
                     $order->payment_id = $verifiedPaymentId;
+                    if (!$order->payment_name) {
+                        $paymentName = DB::table('v2_payment')->where('id', $verifiedPaymentId)->value('name');
+                        if (is_string($paymentName) && $paymentName !== '') {
+                            $order->payment_name = $paymentName;
+                        }
+                    }
                 }
                 $this->markProcessing($order, $callbackNo);
 

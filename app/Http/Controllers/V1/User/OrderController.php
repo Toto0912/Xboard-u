@@ -150,6 +150,7 @@ class OrderController extends Controller
             $paymentService = new PaymentService($payment->payment, $payment->id);
             $attempt = OrderPaymentAttempt::quote($order, $payment, $paymentService->supportsAttemptReferences(), $paymentService->quoteCurrency());
             $order->payment_id = $payment->id;
+            $order->payment_name = $payment->name;
             $order->handling_amount = $attempt->handling_amount;
             $order->saveOrFail();
             return [$order, $paymentService, $attempt];
