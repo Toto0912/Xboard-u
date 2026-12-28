@@ -12,7 +12,14 @@
 - 在「系统管理 → 系统配置 → 安全设置」中，可按 IP 或 Token **限制订阅拉取频率**。两项默认关闭。
 - 插件的只读页面支持**折线图、柱状图和面积图**。安装并启用[流量趋势示例](docs/plugin-examples/README.md#试用流量趋势)后，可按日查看全站节点的上传量、下载量和总流量。
 
-[v2.4 起的功能与升级说明](docs/v2.4%20-%20lastest%20二次开发功能说明.md) · [v1.0 至 v2.3 的功能说明](docs/v1.0%20-%20v2.3%20二次开发功能说明.md)
+[v2.4 起的功能与升级说明](docs/v2.4%20-%20lastest%20二次开发功能说明.md)
+
+支持以往版本的全部功能，详见 [v1.0 - v2.3 二次开发功能说明](docs/v1.0%20-%20v2.3%20二次开发功能说明.md)。
+  - **HY2 端口跳跃与带宽／伪装**：支持连接／服务连续端口范围、固定或随机跳跃间隔及节点端自动转发（详见 [HY2 端口跳跃](docs/HY2-PORT-HOPPING.md)），并支持 [带宽方向换算与 Masquerade 伪装](docs/HYSTERIA2.md)。
+  - **CDN 套用（客户端／服务端分离）**：支持推送到客户端的订阅参数与下发到节点的服务端监听参数分别设置与一键同步（详见 [CDN 套用](docs/v1.0%20-%20v2.3%20二次开发功能说明.md#v200)）。
+  - **现代客户端订阅转换与默认模板升级**：补齐 Clash Meta / Mihomo 与 Stash 的 [XHTTP 上下行分离](docs/v1.0%20-%20v2.3%20二次开发功能说明.md#v111)，为 Mihomo / Stash Reality 订阅自动启用 `X25519MLKEM768` 密钥交换，完善新版 Surge（VLESS / XHTTP / TUIC / HY2）与旧版 Clash 兼容，并刷新 Sing-box、Clash、Clash Meta / Stash、Surge 默认订阅模板。
+  - **自定义出站、路由与 Fallback 回落**：支持 Sing-box / Xray 原生[自定义出站](docs/CUSTOM-OUTBOUNDS.md)与[自定义路由](docs/CUSTOM-ROUTES.md)（兼容旧面板格式），以及 VLESS / Trojan [Fallback 回落](docs/v1.0%20-%20v2.3%20二次开发功能说明.md#v112)。
+  - **双栈监听与在线／统计优化**：默认下发双栈监听 `listen_ip: "::"`，优化设备快照同步、队列预算与流量写入，并将节点「在线人数」调整为按最近 10 分钟内单次上报达 64 KiB 门槛去重统计。
 
 ## 🚀 Quick Start
 
