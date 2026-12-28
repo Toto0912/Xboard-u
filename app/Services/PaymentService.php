@@ -11,6 +11,8 @@ use App\Services\Plugin\HookManager;
 
 class PaymentService
 {
+    public const CORE_PAYMENT_METHODS = ['EPay', 'AlipayF2F', 'BTCPay', 'CoinPayments', 'MGate'];
+
     public $method;
     protected $config;
     protected $payment;
@@ -55,6 +57,7 @@ class PaymentService
         }
 
         $paymentMethods = $this->getAvailablePaymentMethods();
+        $this->method = self::resolvePaymentMethod((string) $this->method, array_keys($paymentMethods));
         if (isset($paymentMethods[$this->method])) {
             $pluginCode = $paymentMethods[$this->method]['plugin_code'];
             $paymentPlugins = $this->pluginManager->getEnabledPaymentPlugins();
@@ -73,10 +76,38 @@ class PaymentService
     public function notify($params)
     {
         // Forms may preview another plugin; callbacks must use the configured verifier.
-        if ($this->configuredMethod !== $this->method) {
+        if ($this->configuredMethod !== null
+            && self::paymentMethodKey($this->configuredMethod) !== self::paymentMethodKey((string) $this->method)) {
             throw new ApiException('payment method mismatch');
         }
         return $this->payment->notify($params);
+    }
+
+    /**
+     * Resolve legacy gateway identifiers (e.g. "epay", "alipay_f2f") to the
+     * canonical method name registered by the plugin.
+     */
+    public static function resolvePaymentMethod(string $method, ?array $candidates = null): string
+    {
+        $needle = self::paymentMethodKey($method);
+        if ($needle === '') {
+            return $method;
+        }
+        $candidates ??= array_values(array_unique(array_merge(
+            self::getAllPaymentMethodNames(),
+            self::CORE_PAYMENT_METHODS
+        )));
+        foreach ($candidates as $candidate) {
+            if (is_string($candidate) && self::paymentMethodKey($candidate) === $needle) {
+                return $candidate;
+            }
+        }
+        return $method;
+    }
+
+    private static function paymentMethodKey(string $method): string
+    {
+        return strtolower((string) preg_replace('/[\s_-]+/', '', trim($method)));
     }
 
     public function isEnabled(): bool

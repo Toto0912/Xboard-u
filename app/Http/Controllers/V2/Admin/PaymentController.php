@@ -12,8 +12,6 @@ use Illuminate\Support\Facades\Log;
 
 class PaymentController extends Controller
 {
-    private const CORE_PAYMENT_METHODS = ['EPay', 'AlipayF2F', 'BTCPay', 'CoinPayments', 'MGate'];
-
     public function getPaymentMethods()
     {
         $methods = [];
@@ -28,6 +26,7 @@ class PaymentController extends Controller
     {
         $payments = Payment::orderBy('sort', 'ASC')->get()->makeVisible('config');
         foreach ($payments as $k => $v) {
+            $v->payment = $this->normalizePaymentMethod((string) $v->payment);
             $notifyUrl = url("/api/v1/guest/payment/notify/{$v->payment}/{$v->uuid}");
             if ($v->notify_domain) {
                 $parseUrl = parse_url($notifyUrl);
@@ -44,6 +43,7 @@ class PaymentController extends Controller
         if (!is_string($method) || trim($method) === '') {
             return $this->fail([400, '支付方式不存在或未启用']);
         }
+        $method = $this->normalizePaymentMethod($method);
         $rawId = $request->input('id');
         $id = null;
         if (!$this->isBlankId($rawId)) {
@@ -111,6 +111,7 @@ class PaymentController extends Controller
             return $this->fail([422, '配置参数格式有误']);
         }
         $params['config'] = $config;
+        $params['payment'] = $this->normalizePaymentMethod($params['payment']);
         if (array_key_exists('notify_domain', $params) && $params['notify_domain'] !== null) {
             $domain = $this->normalizeNotifyDomain($params['notify_domain']);
             if ($domain === null) {
@@ -215,8 +216,13 @@ class PaymentController extends Controller
     {
         return array_values(array_unique(array_merge(
             PaymentService::getAllPaymentMethodNames(),
-            self::CORE_PAYMENT_METHODS
+            PaymentService::CORE_PAYMENT_METHODS
         )));
+    }
+
+    private function normalizePaymentMethod(string $method): string
+    {
+        return PaymentService::resolvePaymentMethod($method, $this->availablePaymentMethods());
     }
 
     private function normalizeNotifyDomain(string $domain): ?string

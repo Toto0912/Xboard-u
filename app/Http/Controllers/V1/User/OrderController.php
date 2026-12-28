@@ -198,6 +198,7 @@ class OrderController extends Controller
 
     public function getPaymentMethod()
     {
+        $availableMethods = PaymentService::getAllPaymentMethodNames();
         $methods = Payment::select([
             'id',
             'name',
@@ -207,9 +208,14 @@ class OrderController extends Controller
             'handling_fee_percent'
         ])
             ->where('enable', 1)
-            ->whereIn('payment', PaymentService::getAllPaymentMethodNames())
             ->orderBy('sort', 'ASC')
-            ->get();
+            ->get()
+            ->map(function (Payment $payment) {
+                $payment->payment = PaymentService::resolvePaymentMethod((string) $payment->payment);
+                return $payment;
+            })
+            ->filter(fn (Payment $payment) => in_array($payment->payment, $availableMethods, true))
+            ->values();
 
         return $this->success($methods);
     }
