@@ -72,10 +72,6 @@ docker compose pull && docker compose up -d
 
 请只安装可信的 PHP 插件。禁用插件会隐藏菜单并保留数据，卸载可能删除插件业务数据。
 
-## 许可
-
-沿用 [MIT License](LICENSE)，保留上游版权信息。版本变化见 [CHANGELOG](CHANGELOG.md)。
-
 ## 节点手动证书
 
 进入节点的「高级设置 → 证书配置」，按证书所在位置选择模式。
@@ -95,3 +91,7 @@ docker compose pull && docker compose up -d
 - [自定义路由](docs/CUSTOM-ROUTES.md)
 
 HY2 配置：[带宽与伪装](docs/HYSTERIA2.md) · [端口跳跃](docs/HY2-PORT-HOPPING.md)。
+
+## 许可
+
+沿用 [MIT License](LICENSE)，保留上游版权信息。版本变化见 [CHANGELOG](CHANGELOG.md)。
