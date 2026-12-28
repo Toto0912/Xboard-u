@@ -3,7 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\AdminAuditLog;
-use App\Models\StatServer;
+use App\Services\TrafficArchiveService;
 use App\Models\StatUser;
 use Illuminate\Console\Command;
 
@@ -32,7 +32,7 @@ class ResetLog extends Command
     public function handle()
     {
         StatUser::where('record_at', '<', strtotime('-2 month', time()))->delete();
-        StatServer::where('record_at', '<', strtotime('-2 month', time()))->delete();
+        app(TrafficArchiveService::class)->archiveBefore(strtotime('-2 month', time()));
         AdminAuditLog::where('created_at', '<', strtotime('-3 month', time()))->delete();
     }
 }

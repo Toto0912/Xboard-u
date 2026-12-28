@@ -154,6 +154,22 @@ class DeviceStateService
         return $result;
     }
 
+    /** Dashboard uses the same fresh Redis IP snapshot as device-limit checks.
+     * Indexed SQL counts are a candidate list, not the authoritative count.
+     */
+    public function onlineSummary(): array
+    {
+        $users = $devices = 0;
+        User::where('online_count', '>', 0)->select('id')->chunkById(500, function ($chunk) use (&$users, &$devices) {
+            $active = $this->getUsersDevices($chunk->pluck('id')->all());
+            $users += count($active);
+            foreach ($active as $ips) {
+                $devices += count($ips);
+            }
+        });
+        return ['users' => $users, 'devices' => $devices];
+    }
+
     public function getDeviceCount(int $userId): int
     {
         return count($this->getUsersDevices([$userId])[$userId] ?? []);

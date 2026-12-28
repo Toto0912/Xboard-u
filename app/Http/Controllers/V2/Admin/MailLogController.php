@@ -17,12 +17,21 @@ class MailLogController extends Controller
             'email' => ['sometimes', 'nullable', 'string', 'max:64'],
             'template_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'status' => ['sometimes', 'nullable', 'in:success,failed'],
+            'delivery_id' => ['sometimes', 'nullable', 'string', 'max:64'],
+            'is_final' => ['sometimes', 'nullable', 'boolean'],
             'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
         ]);
 
         $query = MailLog::query()
-            ->select(['id', 'email', 'subject', 'template_name', 'error', 'created_at', 'updated_at']);
+            ->select(['id', 'email', 'subject', 'template_name', 'error', 'created_at', 'updated_at', 'delivery_id', 'attempt', 'is_final', 'error_stage', 'error_code']);
+
+        if (!empty($params['delivery_id'])) {
+            $query->where('delivery_id', $params['delivery_id']);
+        }
+        if (isset($params['is_final'])) {
+            $query->where('is_final', $params['is_final']);
+        }
 
         if (!empty($params['email'])) {
             $query->where('email', 'like', '%' . $params['email'] . '%');

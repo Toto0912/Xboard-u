@@ -25,6 +25,27 @@ final class LoginTicket
         return $code;
     }
 
+    public static function canDeliver(string $code, bool $legacy = false): bool
+    {
+        $ticket = Cache::get(CacheKey::get('TEMP_TOKEN', $code));
+        if (!is_array($ticket) || !isset($ticket['user'], $ticket['credential'])) {
+            return false;
+        }
+        $user = User::find($ticket['user']);
+        if (!$user || $user->banned
+            || !hash_equals($ticket['credential'], hash('sha256', (string) $user->getAuthPassword()))) {
+            return false;
+        }
+        $latest = Cache::get('mail_login_latest:' . $user->id);
+        return ($legacy && $latest === null) || (is_string($latest) && hash_equals($latest, $code));
+    }
+
+    public static function userForChallenge(string $code): ?User
+    {
+        $ticket = Cache::get(CacheKey::get('TEMP_TOKEN', $code));
+        return is_array($ticket) && isset($ticket['user']) ? User::find($ticket['user']) : null;
+    }
+
     public static function consume(string $code): ?User
     {
         return self::consumeTicket($code)['user'] ?? null;

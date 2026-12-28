@@ -78,11 +78,24 @@ class TrafficBatchConsumerTest extends TestCase
     {
         admin_setting(['server_token' => 'test-current-token', 'batch_test_nested' => ['rate' => 2]]);
         $offline = \Mockery::mock(Repository::class);
-        $offline->shouldReceive('rememberForever')->once()->andThrow(new RuntimeException('Redis offline'));
+        $offline->shouldReceive('get')->once()->with('admin_settings:version')->andThrow(new RuntimeException('Redis offline'));
         Cache::shouldReceive('store')->once()->with('redis')->andReturn($offline);
         $settings = new Setting();
         $this->assertSame('test-current-token', $settings->get('server_token'));
         $this->assertSame(['rate' => 2], $settings->get('batch_test_nested'));
+    }
+
+    public function test_new_setting_generation_ignores_late_fill_of_old_cache(): void
+    {
+        admin_setting(['batch_test_nested' => ['rate' => 2]]);
+        $cache = Cache::store('redis');
+        $old = $cache->get('admin_settings:version');
+        $this->assertSame(['rate' => 2], (new Setting())->get('batch_test_nested'));
+        admin_setting(['batch_test_nested' => ['rate' => 3]]);
+        $this->assertNotSame($old, $cache->get('admin_settings:version'));
+        // A stale reader finishes after the configuration save.
+        $cache->put('admin_settings:' . $old, ['batch_test_nested' => '{"rate":2}'], 300);
+        $this->assertSame(['rate' => 3], (new Setting())->get('batch_test_nested'));
     }
 
     public function test_replayed_tasks_and_overlapping_legacy_reports_keep_all_four_ledgers_additive(): void

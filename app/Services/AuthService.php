@@ -15,12 +15,14 @@ class AuthService
         $this->user = $user;
     }
 
-    public function generateAuthData(): array
+    public const ADMIN_CAPTCHA_ABILITY = 'admin:captcha';
+
+    public function generateAuthData(bool $adminCaptchaVerified = false): array
     {
         // Create a new Sanctum token with device info
         $token = $this->user->createToken(
             Str::random(20), // token name (device identifier)
-            ['*'], // abilities
+            $this->user->is_admin && $adminCaptchaVerified ? ['*', self::ADMIN_CAPTCHA_ABILITY] : ['*'], // abilities
             now()->addYear() // expiration
         );
 

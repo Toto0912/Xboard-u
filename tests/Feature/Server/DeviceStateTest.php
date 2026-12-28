@@ -83,6 +83,18 @@ class DeviceStateTest extends TestCase
         $this->assertSame([1 => ['2001:db8::1']], $service->getNodeDevices(20));
     }
 
+    public function test_dashboard_counts_active_snapshots_not_old_traffic_or_stale_sql(): void
+    {
+        $this->user(1);
+        $this->user(2);
+        $service = app(DeviceStateService::class);
+        $service->setDevices(1, 10, ['192.0.2.1']);
+        $service->setDevices(1, 20, ['192.0.2.1', '192.0.2.2']);
+        $service->setDevices(2, 10, ['192.0.2.3']);
+        Redis::hset('user_devices:2', '10:192.0.2.3', time() - 301);
+        $this->assertSame(['users' => 1, 'devices' => 2], $service->onlineSummary());
+    }
+
     public function test_unchanged_heartbeat_refreshes_the_expiring_device_state(): void
     {
         $this->user(1);

@@ -79,12 +79,12 @@ class SendRemindMail extends Command
 
     private function displayResults(array $stats, float $duration): void
     {
-        $this->info('✅ 提醒邮件发送完成！');
+        $this->info('✅ 提醒邮件入队处理完成！');
 
         $this->table(['统计项', '数量'], [
             ['总处理用户', number_format($stats['processed_users'])],
-            ['过期提醒邮件', number_format($stats['expire_emails'])],
-            ['流量提醒邮件', number_format($stats['traffic_emails'])],
+            ['过期提醒邮件（已入队）', number_format($stats['expire_emails'])],
+            ['流量提醒邮件（已入队）', number_format($stats['traffic_emails'])],
             ['跳过用户', number_format($stats['skipped'])],
             ['错误数量', number_format($stats['errors'])],
             ['总耗时', round($duration, 2) . ' 秒'],
@@ -92,7 +92,7 @@ class SendRemindMail extends Command
         ]);
 
         if ($stats['errors'] > 0) {
-            $this->warn("⚠️  有 {$stats['errors']} 个用户的邮件发送失败，请检查日志");
+            $this->warn("⚠️  有 {$stats['errors']} 个用户的邮件入队处理失败，请检查日志");
         }
     }
 

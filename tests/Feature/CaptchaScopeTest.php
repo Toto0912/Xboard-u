@@ -93,7 +93,7 @@ class CaptchaScopeTest extends TestCase
         ])->assertOk()->assertJsonPath('status', 'success');
 
         $this->postJson('/api/v2/passport/auth/login', ['email' => $user->email, 'password' => 'test-password'])
-            ->assertOk()->assertJsonPath('status', 'success');
+            ->assertStatus(400)->assertJsonPath('message', __('Invalid code is incorrect'));
 
         admin_setting(['captcha_scope_admin_login' => 1]);
         $this->postJson('/api/v2/passport/auth/login', ['email' => $user->email, 'password' => 'test-password'])
@@ -111,6 +111,36 @@ class CaptchaScopeTest extends TestCase
             'email' => $user->email, 'email_code' => '123456', 'password' => 'new-password',
         ])->assertStatus(400)
             ->assertJsonPath('message', __('Incorrect email verification code'));
+    }
+
+    public function test_user_session_never_proves_admin_captcha(): void
+    {
+        $admin = $this->user('admin-scope@example.org', ['is_admin' => true]);
+        admin_setting(['captcha_enable' => 1, 'captcha_scope_admin_login' => 1, 'captcha_scope_user_login' => 0]);
+        $data = ['email' => $admin->email, 'password' => 'test-password'];
+        $userToken = $this->postJson('/api/v1/passport/auth/login', $data)->assertOk()->json('data.auth_data');
+        $base = '/api/v2/' . hash('crc32b', config('app.key')) . '/config/fetch';
+        auth()->forgetGuards();
+        $this->withHeader('Authorization', $userToken)->getJson($base)->assertStatus(403)
+            ->assertJsonPath('message', 'Unauthorized')->assertJsonPath('reason', 'ADMIN_CAPTCHA_REQUIRED');
+        auth()->forgetGuards();
+        $this->postJson('/api/v2/passport/auth/login', $data)->assertStatus(400);
+        $adminToken = $this->postJson('/api/v2/passport/auth/login', $data + ['turnstile_token' => 'token'])
+            ->assertOk()->json('data.auth_data');
+        auth()->forgetGuards();
+        $this->withHeader('Authorization', $adminToken)->getJson($base)->assertOk();
+    }
+
+    public function test_closed_registration_and_shared_mail_quota(): void
+    {
+        $user = $this->user('existing@example.org');
+        admin_setting(['captcha_enable' => 0, 'stop_register' => 1, 'auth_mail_hourly_per_ip' => 1]);
+        $path = '/api/v1/passport/comm/sendEmailVerify';
+        $this->postJson($path, ['email' => 'fresh@example.org', 'purpose' => 'register'])->assertStatus(400);
+        $this->postJson($path, ['email' => $user->email, 'purpose' => 'reset'])->assertOk();
+        admin_setting(['stop_register' => 0]);
+        $this->postJson($path, ['email' => 'fresh@example.org', 'purpose' => 'register'])->assertStatus(429);
+        Queue::assertPushed(\App\Jobs\SendEmailJob::class, 1);
     }
 
     public function test_email_verification_scope_depends_on_purpose(): void
@@ -219,7 +249,13 @@ class CaptchaScopeTest extends TestCase
         $this->assertTrue((bool) admin_setting('captcha_scope_admin_login'));
         $this->assertSame(30, (int) admin_setting('captcha_entry_pass_ttl'));
 
-        $this->postJson($base . '/save', ['captcha_entry_pass_ttl' => 4])->assertStatus(422);
+        auth()->forgetGuards();
+        $token = $this->postJson('/api/v2/passport/auth/login', [
+            'email' => $admin->email, 'password' => 'test-password', 'turnstile_token' => 'token',
+        ])->assertOk()->json('data.auth_data');
+        auth()->forgetGuards();
+        $this->withHeader('Authorization', $token)->postJson($base . '/save', ['captcha_entry_pass_ttl' => 4])->assertStatus(422);
+        auth()->forgetGuards();
         $this->postJson($base . '/save', ['captcha_entry_pass_ttl' => 10081])->assertStatus(422);
     }
 }

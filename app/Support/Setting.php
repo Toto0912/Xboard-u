@@ -7,11 +7,14 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Contracts\Cache\Repository;
 
 class Setting
 {
     const CACHE_KEY = 'admin_settings';
+    private const VERSION_KEY = 'admin_settings:version';
+    private const CACHE_TTL = 300;
 
     private Repository $cache;
     private ?array $loadedSettings = null; // 请求内缓存
@@ -57,9 +60,11 @@ class Setting
      */
     public function save(array $settings): bool
     {
-        foreach ($settings as $key => $value) {
-            SettingModel::createOrUpdate(strtolower($key), $value);
-        }
+        DB::transaction(function () use ($settings) {
+            foreach ($settings as $key => $value) {
+                SettingModel::createOrUpdate(strtolower($key), $value);
+            }
+        });
         $this->flush();
         return true;
     }
@@ -123,7 +128,15 @@ class Setting
             SettingModel::query()->useWritePdo()->toBase()->pluck('value', 'name')->all(), CASE_LOWER
         );
         try {
-            $settings = $this->cache->rememberForever(self::CACHE_KEY, $read);
+            // Generation-specific keys prevent a reader racing with a save from repopulating the active cache.
+            $version = $this->cache->get(self::VERSION_KEY);
+            if (!is_string($version)) {
+                $this->cache->add(self::VERSION_KEY, bin2hex(random_bytes(16)), 86400);
+                $version = $this->cache->get(self::VERSION_KEY);
+            }
+            $settings = is_string($version)
+                ? $this->cache->remember(self::CACHE_KEY . ':' . $version, self::CACHE_TTL, $read)
+                : $read();
         } catch (\Throwable) {
             // The authoritative settings (including the node token) remain available without Redis.
             try {
@@ -152,7 +165,8 @@ class Setting
      */
     public function flush(): void
     {
-        $this->cache->forget(self::CACHE_KEY);
         $this->loadedSettings = null;
+        $this->cache->put(self::VERSION_KEY, bin2hex(random_bytes(16)), 86400);
+        $this->cache->forget(self::CACHE_KEY); // remove the pre-upgrade permanent cache
     }
 }

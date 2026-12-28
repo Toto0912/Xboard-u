@@ -82,7 +82,9 @@ class PanelWorkflowTest extends TestCase
     public function test_dashboard_responses_keep_distinct_names_and_equal_shared_values(): void
     {
         $api = $this->admin();
-        DB::table('v2_user')->update(['online_count' => 4, 't' => time()]);
+        $this->mock(\App\Services\DeviceStateService::class, function ($mock) {
+            $mock->shouldReceive('onlineSummary')->twice()->andReturn(['users' => 1, 'devices' => 4]);
+        });
         StatServer::create(['server_id' => 1, 'server_type' => 'vless', 'record_type' => 'd',
             'record_at' => time() - 1, 'u' => 2, 'd' => 5]);
         $old = $this->getJson($api . '/stat/getOverride')->assertOk()->json('data');
@@ -93,6 +95,28 @@ class PanelWorkflowTest extends TestCase
         $this->assertEquals(4, $new['onlineDevices']);
         $this->assertSame(1, $new['onlineUsers']);
         $this->assertEquals(7, $new['totalTraffic']['total']);
+    }
+
+    public function test_withdrawal_stats_distinguish_paid_from_pending_review_and_payment(): void
+    {
+        $api = $this->admin();
+        $month = now()->startOfMonth()->timestamp;
+        $lastMonth = now()->subMonthNoOverflow()->startOfMonth()->timestamp;
+        foreach ([['paid', 300, $month], ['paid', 200, $lastMonth], ['pending_review', 400, null],
+            ['pending_payment', 500, null], ['payment_failed', 100, null], ['rejected', 1000, null]] as [$status, $amount, $paidAt]) {
+            DB::table('v2_withdrawal')->insert([
+                'user_id' => 1, 'amount' => $amount, 'status' => $status, 'paid_at' => $paidAt,
+                'withdraw_method' => 'test', 'withdraw_account' => 'test',
+                'created_at' => $lastMonth, 'updated_at' => time(),
+            ]);
+        }
+        $this->getJson($api . '/stat/getStats')->assertOk()
+            ->assertJsonPath('data.currentMonthWithdrawalPaid', 300)
+            ->assertJsonPath('data.lastMonthWithdrawalPaid', 200)
+            ->assertJsonPath('data.withdrawalPendingReview', 400)
+            ->assertJsonPath('data.withdrawalPendingPayment', 600);
+        $this->getJson($api . '/stat/getOverride')->assertOk()
+            ->assertJsonPath('data.commission_month_withdrawal_paid', 300);
     }
 
     public function test_daily_aggregates_separate_creation_and_payment_and_exclude_the_end(): void

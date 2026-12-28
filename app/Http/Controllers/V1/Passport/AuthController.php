@@ -39,12 +39,6 @@ class AuthController extends Controller
      */
     public function loginWithMailLink(Request $request)
     {
-        $scope = $request->is('api/v2/passport/auth/loginWithMailLink') ? 'admin_login' : 'user_login';
-        [$captchaValid, $captchaError] = app(CaptchaService::class)->verifyForScope($request, $scope);
-        if (!$captchaValid) {
-            return $this->fail($captchaError);
-        }
-
         if (is_string($email = $request->input('email'))) {
             $request->merge(['email' => User::normalizeEmail($email)]);
         }
@@ -54,9 +48,19 @@ class AuthController extends Controller
             'redirect' => 'nullable|string|max:2048'
         ]);
 
+        $adminEntry = $request->is('api/v2/passport/auth/loginWithMailLink');
+        $account = $adminEntry ? User::byEmail($params['email'])->first() : null;
+        $scope = $adminEntry && (!$account || $account->is_admin) ? 'admin_login' : 'user_login';
+        [$captchaValid, $captchaError] = app(CaptchaService::class)->verifyForScope($request, $scope);
+        if (!$captchaValid) {
+            return $this->fail($captchaError);
+        }
+
         [$success, $result] = $this->mailLinkService->handleMailLink(
             $params['email'],
-            $request->input('redirect')
+            $request->input('redirect'),
+            $adminEntry ? ($scope === 'admin_login') : null,
+            $request->ip()
         );
 
         if (!$success) {
@@ -88,7 +92,9 @@ class AuthController extends Controller
      */
     public function login(AuthLogin $request)
     {
-        $scope = $request->is('api/v2/passport/auth/login') ? 'admin_login' : 'user_login';
+        $adminEntry = $request->is('api/v2/passport/auth/login');
+        $account = $adminEntry ? User::byEmail($request->input('email'))->first() : null;
+        $scope = $adminEntry && (!$account || $account->is_admin) ? 'admin_login' : 'user_login';
         [$captchaValid, $captchaError] = app(CaptchaService::class)->verifyForScope($request, $scope);
         if (!$captchaValid) {
             return $this->fail($captchaError);
@@ -103,8 +109,11 @@ class AuthController extends Controller
             return $this->fail($result);
         }
 
+        if ($adminEntry && (bool) $result->is_admin !== ($scope === 'admin_login')) {
+            return $this->fail([403, __('Forbidden')]);
+        }
         $authService = new AuthService($result);
-        $authData = $authService->generateAuthData();
+        $authData = $authService->generateAuthData($scope === 'admin_login' && app(CaptchaService::class)->isScopeEnabled('admin_login'));
         app(LoginLogService::class)->record($result, $request, 'password');
         return $this->success($authData);
     }
@@ -128,7 +137,9 @@ class AuthController extends Controller
 
         // 处理通过验证码登录
         if ($verify = $request->input('verify')) {
-            $scope = $request->is('api/v2/passport/auth/token2Login') ? 'admin_login' : 'user_login';
+            $adminEntry = $request->is('api/v2/passport/auth/token2Login');
+            $account = $adminEntry ? LoginTicket::userForChallenge($verify) : null;
+            $scope = $adminEntry && (!$account || $account->is_admin) ? 'admin_login' : 'user_login';
             [$captchaValid, $captchaError] = app(CaptchaService::class)->verifyForScope($request, $scope);
             if (!$captchaValid) {
                 return $this->fail($captchaError);
@@ -136,11 +147,14 @@ class AuthController extends Controller
 
             $user = null;
             $loginMethod = 'email_link';
-            $session = DB::transaction(function () use ($verify, &$user, &$loginMethod) {
+            $session = DB::transaction(function () use ($verify, $adminEntry, $scope, &$user, &$loginMethod) {
                 $ticket = LoginTicket::consumeTicket($verify);
                 $user = $ticket['user'] ?? null;
                 $loginMethod = $ticket['method'] ?? 'email_link';
-                return $user ? (new AuthService($user))->generateAuthData() : null;
+                if (!$user || ($adminEntry && (bool) $user->is_admin !== ($scope === 'admin_login'))) {
+                    return null;
+                }
+                return (new AuthService($user))->generateAuthData($scope === 'admin_login' && app(CaptchaService::class)->isScopeEnabled('admin_login'));
             });
             if (!$session) {
                 return response()->json([

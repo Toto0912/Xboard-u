@@ -15,6 +15,7 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 
 class RegisterService
 {
@@ -28,22 +29,6 @@ class RegisterService
     {
         $emailIdentity = User::normalizeEmail((string) $request->input('email'));
 
-        // 检查IP注册限制
-        if ((int) admin_setting('register_limit_by_ip_enable', 0)) {
-            $registerCountByIP = Cache::get(CacheKey::get('REGISTER_IP_RATE_LIMIT', $request->ip())) ?? 0;
-            if ((int) $registerCountByIP >= (int) admin_setting('register_limit_count', 3)) {
-                return [
-                    false,
-                    [
-                        429,
-                        __('Register frequently, please try again after :minute minute', [
-                            'minute' => admin_setting('register_limit_expire', 60)
-                        ])
-                    ]
-                ];
-            }
-        }
-
         // 检查验证码
         $captchaService = app(CaptchaService::class);
         [$captchaValid, $captchaError] = $captchaService->verifyForScope($request, 'user_register');
@@ -51,29 +36,9 @@ class RegisterService
             return [false, $captchaError];
         }
 
-        // 检查邮箱白名单
-        if ((int) admin_setting('email_whitelist_enable', 0)) {
-            if (
-                !Helper::emailSuffixVerify(
-                    $request->input('email'),
-                    admin_setting('email_whitelist_suffix', Dict::EMAIL_WHITELIST_SUFFIX_DEFAULT)
-                )
-            ) {
-                return [false, [400, __('Email suffix is not in the Whitelist')]];
-            }
-        }
-
-        // 检查Gmail限制
-        if ((int) admin_setting('email_gmail_limit_enable', 0)) {
-            $prefix = explode('@', $request->input('email'))[0];
-            if (strpos($prefix, '.') !== false || strpos($prefix, '+') !== false) {
-                return [false, [400, __('Gmail alias is not supported')]];
-            }
-        }
-
-        // 检查是否关闭注册
-        if ((int) admin_setting('stop_register', 0)) {
-            return [false, [400, __('Registration has closed')]];
+        [$eligible, $error] = $this->checkRegistrationEligibility($request);
+        if (!$eligible) {
+            return [false, $error];
         }
 
         // 检查邀请码要求
@@ -104,6 +69,53 @@ class RegisterService
         $exist = User::byEmail($emailIdentity)->first();
         if ($exist) {
             return [false, [400201, __('Email already exists')]];
+        }
+
+        return [true, null];
+    }
+
+    /** Conditions that are known before requesting an email code. */
+    public function checkRegistrationEligibility(Request $request): array
+    {
+        // 检查IP注册限制
+        if ((int) admin_setting('register_limit_by_ip_enable', 0)) {
+            $registerCountByIP = RateLimiter::attempts(CacheKey::get('REGISTER_IP_RATE_LIMIT', $request->ip()));
+            if ((int) $registerCountByIP >= (int) admin_setting('register_limit_count', 3)) {
+                return [
+                    false,
+                    [
+                        429,
+                        __('Register frequently, please try again after :minute minute', [
+                            'minute' => admin_setting('register_limit_expire', 60)
+                        ])
+                    ]
+                ];
+            }
+        }
+
+        // 检查邮箱白名单
+        if ((int) admin_setting('email_whitelist_enable', 0)) {
+            if (
+                !Helper::emailSuffixVerify(
+                    $request->input('email'),
+                    admin_setting('email_whitelist_suffix', Dict::EMAIL_WHITELIST_SUFFIX_DEFAULT)
+                )
+            ) {
+                return [false, [400, __('Email suffix is not in the Whitelist')]];
+            }
+        }
+
+        // 检查Gmail限制
+        if ((int) admin_setting('email_gmail_limit_enable', 0)) {
+            $prefix = explode('@', $request->input('email'))[0];
+            if (strpos($prefix, '.') !== false || strpos($prefix, '+') !== false) {
+                return [false, [400, __('Gmail alias is not supported')]];
+            }
+        }
+
+        // 检查是否关闭注册
+        if ((int) admin_setting('stop_register', 0)) {
+            return [false, [400, __('Registration has closed')]];
         }
 
         return [true, null];
@@ -184,6 +196,15 @@ class RegisterService
 
         // 创建用户
         $userService = app(UserService::class);
+        $budgetKey = CacheKey::get('REGISTER_IP_RATE_LIMIT', $request->ip());
+        $limited = (bool) admin_setting('register_limit_by_ip_enable', 0);
+        if ($limited && !AttemptBudget::reserve($budgetKey, (int) admin_setting('register_limit_count', 3),
+            max(1, (int) admin_setting('register_limit_expire', 60)) * 60)) {
+            return [false, [429, __('Register frequently, please try again after :minute minute', [
+                'minute' => admin_setting('register_limit_expire', 60),
+            ])]];
+        }
+        $created = false;
         // The unique index is the final guard against concurrent registrations.
         try {
             $user = $inviteCode
@@ -192,12 +213,16 @@ class RegisterService
             if (!$user) {
                 return [false, [500, __('Register failed')]];
             }
+            $created = true;
         } catch (UniqueConstraintViolationException $exception) {
             if (User::byEmail($email)->exists()) {
                 return [false, [400201, __('Email already exists')]];
             }
-
             throw $exception;
+        } finally {
+            if ($limited && !$created) {
+                AttemptBudget::release($budgetKey);
+            }
         }
 
         HookManager::call('user.register.after', $user);
@@ -210,16 +235,6 @@ class RegisterService
         // 更新最近登录时间
         $user->last_login_at = time();
         $user->save();
-
-        // 更新IP注册计数
-        if ((int) admin_setting('register_limit_by_ip_enable', 0)) {
-            $registerCountByIP = Cache::get(CacheKey::get('REGISTER_IP_RATE_LIMIT', $request->ip())) ?? 0;
-            Cache::put(
-                CacheKey::get('REGISTER_IP_RATE_LIMIT', $request->ip()),
-                (int) $registerCountByIP + 1,
-                (int) admin_setting('register_limit_expire', 60) * 60
-            );
-        }
 
         return [true, $user];
     }

@@ -12,6 +12,10 @@ class LoginLogService
     public function record(User $user, Request $request, string $loginMethod): void
     {
         try {
+            $now = time();
+            User::whereKey($user->id)->where(function ($query) use ($now) {
+                $query->whereNull('last_login_at')->orWhere('last_login_at', '<', $now);
+            })->update(['last_login_at' => $now]);
             $this->writeRecord($user, $request, $loginMethod);
         } catch (\Throwable $exception) {
             // A logging failure must not turn an already-issued login token into an apparent login failure.
@@ -47,11 +51,16 @@ class LoginLogService
         // Keep only the most recent 20 records and enforce the 180-day retention window.
         $cutoff = time() - 180 * 86400;
         UserLoginLog::where('user_id', $user->id)->where('login_at', '<', $cutoff)->delete();
-        $recentIds = UserLoginLog::where('user_id', $user->id)
-            ->orderByDesc('login_at')->orderByDesc('id')->limit(21)->pluck('id');
-        if ($recentIds->count() > 20) {
-            $keepIds = $recentIds->slice(0, 20)->values();
-            UserLoginLog::where('user_id', $user->id)->whereNotIn('id', $keepIds->all())->delete();
+        $boundary = UserLoginLog::where('user_id', $user->id)
+            ->orderByDesc('login_at')->orderByDesc('id')->offset(19)->first(['id', 'login_at']);
+        if ($boundary) {
+            // Delete only entries older than the boundary, never newly inserted records.
+            UserLoginLog::where('user_id', $user->id)->where(function ($query) use ($boundary) {
+                $query->where('login_at', '<', $boundary->login_at)
+                    ->orWhere(function ($query) use ($boundary) {
+                        $query->where('login_at', $boundary->login_at)->where('id', '<', $boundary->id);
+                    });
+            })->delete();
         }
     }
 

@@ -11,6 +11,8 @@ class MailLog extends Model
     protected $guarded = ['id'];
     protected $casts = [
         'created_at' => 'timestamp',
+        'attempt' => 'integer',
+        'is_final' => 'boolean',
         'updated_at' => 'timestamp'
     ];
 }

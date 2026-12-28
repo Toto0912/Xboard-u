@@ -16,7 +16,7 @@ class MailLinkService
      * @param string|null $redirect 重定向地址
      * @return array 返回处理结果
      */
-    public function handleMailLink(string $email, ?string $redirect = null): array
+    public function handleMailLink(string $email, ?string $redirect = null, ?bool $expectedAdmin = null, ?string $ip = null): array
     {
         $email = User::normalizeEmail($email);
 
@@ -29,21 +29,27 @@ class MailLinkService
         }
 
         $user = User::byEmail($email)->first();
-        if (!$user || $user->banned) {
+        if (!$user || $user->banned || ($expectedAdmin !== null && (bool) $user->is_admin !== $expectedAdmin)) {
             return [true, true]; // 成功但用户不存在，保护用户隐私
         }
 
         if (!Cache::add(CacheKey::get('LAST_SEND_LOGIN_WITH_MAIL_LINK_TIMESTAMP', $email), time(), 60)) {
             return [false, [429, __('Sending frequently, please try again later')]];
         }
-        $redirectUrl = LoginTicket::loginPath(LoginTicket::issue($user, 300), $redirect);
+        if (!MailSendBudget::reserve($email, $ip)) {
+            Cache::forget(CacheKey::get('LAST_SEND_LOGIN_WITH_MAIL_LINK_TIMESTAMP', $email));
+            return [false, [429, __('Sending frequently, please try again later')]];
+        }
+        $ticket = LoginTicket::issue($user, 300);
+        Cache::put('mail_login_latest:' . $user->id, $ticket, 300);
+        $redirectUrl = LoginTicket::loginPath($ticket, $redirect);
         if (admin_setting('app_url')) {
             $link = admin_setting('app_url') . $redirectUrl;
         } else {
             $link = url($redirectUrl);
         }
 
-        $this->sendMailLinkEmail($user, $link);
+        $this->sendMailLinkEmail($user, $link, $ticket);
 
         return [true, true];
     }
@@ -55,7 +61,7 @@ class MailLinkService
      * @param string $link 登录链接
      * @return void
      */
-    private function sendMailLinkEmail(User $user, string $link): void
+    private function sendMailLinkEmail(User $user, string $link, string $ticket): void
     {
         SendEmailJob::dispatch([
             'email' => $user->email,
@@ -63,6 +69,7 @@ class MailLinkService
                 'name' => admin_setting('app_name', 'XBoard')
             ]),
             'template_name' => 'mailLogin',
+            'challenge' => ['type' => 'mail_link', 'ticket' => $ticket],
             'template_value' => [
                 'name' => admin_setting('app_name', 'XBoard'),
                 'link' => $link,

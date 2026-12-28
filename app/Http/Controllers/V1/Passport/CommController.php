@@ -8,8 +8,9 @@ use App\Jobs\SendEmailJob;
 use App\Models\InviteCode;
 use App\Models\User;
 use App\Services\CaptchaService;
+use App\Services\Auth\RegisterService;
+use App\Services\Auth\MailSendBudget;
 use App\Utils\CacheKey;
-use App\Utils\Helper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 
@@ -38,25 +39,33 @@ class CommController extends Controller
             return $this->fail([400, __('This email is not registered in the system')]);
         }
 
-        // 检查白名单后缀限制
-        if ((int) admin_setting('email_whitelist_enable', 0)) {
-            if (!$registered) {
-                if (!Helper::emailSuffixVerify($inputEmail, Helper::getEmailSuffix())) {
-                    return $this->fail([400, __('Email suffix is not in whitelist')]);
-                }
+        if ($purpose === 'register') {
+            [$eligible, $error] = app(RegisterService::class)->checkRegistrationEligibility($request);
+            if (!$eligible) {
+                return $this->fail($error);
             }
         }
 
         if (!Cache::add(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email), time(), 60)) {
             return $this->fail([400, __('Email verification code has been sent, please request again later')]);
         }
+        if (!MailSendBudget::reserve($email, $request->ip())) {
+            Cache::forget(CacheKey::get('LAST_SEND_EMAIL_VERIFY_TIMESTAMP', $email));
+            return $this->fail([429, __('Sending frequently, please try again later')]);
+        }
         $code = random_int(100000, 999999);
         $subject = admin_setting('app_name', 'XBoard') . __('Email verification code');
+
+        $challengeId = bin2hex(random_bytes(16));
+        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $email), [
+            'code' => $code, 'purpose' => $purpose, 'id' => $challengeId,
+        ], 300);
 
         SendEmailJob::dispatch([
             'email' => $email,
             'subject' => $subject,
             'template_name' => 'verify',
+            'challenge' => ['type' => 'verify', 'id' => $challengeId, 'purpose' => $purpose],
             'template_value' => [
                 'name' => admin_setting('app_name', 'XBoard'),
                 'code' => $code,
@@ -64,9 +73,6 @@ class CommController extends Controller
             ]
         ]);
 
-        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $email), [
-            'code' => $code, 'purpose' => $purpose ?? ($registered ? 'reset' : 'register'),
-        ], 300);
         return $this->success(true);
     }
 

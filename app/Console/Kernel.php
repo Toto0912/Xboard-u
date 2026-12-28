@@ -40,7 +40,8 @@ class Kernel extends ConsoleKernel
         $schedule->command('check:expired-users')->everyMinute()->onOneServer()->withoutOverlapping(5);
         // reset
         $schedule->command('reset:traffic')->everyMinute()->onOneServer()->withoutOverlapping(10);
-        $schedule->command('reset:log')->daily()->onOneServer();
+        $schedule->command('reset:log')->daily()->onOneServer()->withoutOverlapping(60);
+        $schedule->command('cleanup:history')->dailyAt('03:40')->onOneServer()->withoutOverlapping(60);
         // send
         $schedule->command('send:remindMail', ['--force'])->dailyAt('11:30')->onOneServer();
         // horizon metrics

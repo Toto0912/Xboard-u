@@ -61,6 +61,12 @@ class ConfigSave extends FormRequest
         'frontend_background_url' => 'nullable|url',
         // email
         'email_host' => '',
+        'auth_mail_daily_per_email' => 'integer|min:0|max:1000000',
+        'auth_mail_hourly_per_ip' => 'integer|min:0|max:1000000',
+        'auth_mail_hourly_global' => 'integer|min:0|max:1000000',
+        'mail_log_retention_days' => 'integer|min:0|max:3650',
+        'failed_jobs_retention_days' => 'integer|min:0|max:3650',
+        'expired_token_retention_days' => 'integer|min:0|max:3650',
         'email_port' => '',
         'email_username' => '',
         'email_password' => '',

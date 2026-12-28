@@ -174,6 +174,12 @@ class ConfigController extends Controller
             ],
             'email' => [
                 'email_host' => admin_setting('email_host'),
+                'auth_mail_daily_per_email' => (int) admin_setting('auth_mail_daily_per_email', 10),
+                'auth_mail_hourly_per_ip' => (int) admin_setting('auth_mail_hourly_per_ip', 20),
+                'auth_mail_hourly_global' => (int) admin_setting('auth_mail_hourly_global', 1000),
+                'mail_log_retention_days' => (int) admin_setting('mail_log_retention_days', 90),
+                'failed_jobs_retention_days' => (int) admin_setting('failed_jobs_retention_days', 30),
+                'expired_token_retention_days' => (int) admin_setting('expired_token_retention_days', 1),
                 'email_port' => admin_setting('email_port'),
                 'email_username' => admin_setting('email_username'),
                 'email_password' => admin_setting('email_password'),
@@ -276,6 +282,7 @@ class ConfigController extends Controller
             unset($data['telegram_bot_token']);
         }
 
+        $settings = [];
         foreach ($data as $k => $v) {
             if (isset($templateKeys[$k])) {
                 SubscribeTemplate::setContent($templateKeys[$k], $v);
@@ -286,7 +293,10 @@ class ConfigController extends Controller
                 $themeService->switch($v);
                 continue;
             }
-            admin_setting([$k => $v]);
+            $settings[$k] = $v;
+        }
+        if ($settings !== []) {
+            admin_setting($settings);
         }
 
         return $this->success(true);

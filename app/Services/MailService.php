@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Cache;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 
 class MailService
 {
@@ -102,15 +103,13 @@ class MailService
                 $emailsSent = 0;
 
                 // 检查并发送过期提醒
-                if ($user->remind_expire && $this->shouldSendExpireRemind($user)) {
-                    $this->remindExpire($user);
+                if ($user->remind_expire && $this->remindExpire($user)) {
                     $statistics['expire_emails']++;
                     $emailsSent++;
                 }
 
                 // 检查并发送流量提醒
-                if ($user->remind_traffic && $this->shouldSendTrafficRemind($user)) {
-                    $this->remindTraffic($user);
+                if ($user->remind_traffic && $this->remindTraffic($user)) {
                     $statistics['traffic_emails']++;
                     $emailsSent++;
                 }
@@ -119,13 +118,12 @@ class MailService
                     $statistics['skipped']++;
                 }
 
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $statistics['errors']++;
 
                 Log::error('发送提醒邮件失败', [
                     'user_id' => $user->id,
-                    'email' => $user->email,
-                    'error' => $e->getMessage()
+                    'exception' => $e::class
                 ]);
             }
         }
@@ -147,35 +145,13 @@ class MailService
         return false;
     }
 
-    /**
-     * 检查是否应该发送流量提醒
-     */
-    private function shouldSendTrafficRemind(User $user): bool
+    public function remindTraffic(User $user): bool
     {
-        if ($user->transfer_enable <= 0) {
+        if (!$user->remind_traffic || !$this->remindTrafficIsWarnValue($user->u, $user->d, $user->transfer_enable)) {
             return false;
         }
-
-        $usedBytes = $user->u + $user->d;
-        $usageRatio = $usedBytes / $user->transfer_enable;
-
-        // 流量使用超过80%时发送提醒
-        return $usageRatio >= 0.8;
-    }
-
-    public function remindTraffic(User $user)
-    {
-        if (!$user->remind_traffic)
-            return;
-        if (!$this->remindTrafficIsWarnValue($user->u, $user->d, $user->transfer_enable))
-            return;
         $flag = CacheKey::get('LAST_SEND_EMAIL_REMIND_TRAFFIC', $user->id);
-        if (Cache::get($flag))
-            return;
-        if (!Cache::put($flag, 1, 24 * 3600))
-            return;
-
-        SendEmailJob::dispatch([
+        return $this->enqueueReminder($flag, [
             'email' => $user->email,
             'subject' => __('The traffic usage in :app_name has reached 80%', [
                 'app_name' => admin_setting('app_name', 'XBoard')
@@ -188,13 +164,12 @@ class MailService
         ]);
     }
 
-    public function remindExpire(User $user)
+    public function remindExpire(User $user): bool
     {
         if (!$this->shouldSendExpireRemind($user)) {
-            return;
+            return false;
         }
-
-        SendEmailJob::dispatch([
+        return $this->enqueueReminder('mail_remind_expire:' . $user->id . ':' . $user->expired_at, [
             'email' => $user->email,
             'subject' => __('The service in :app_name is about to expire', [
                 'app_name' => admin_setting('app_name', 'XBoard')
@@ -205,6 +180,20 @@ class MailService
                 'url' => admin_setting('app_url')
             ]
         ]);
+    }
+
+    private function enqueueReminder(string $flag, array $params): bool
+    {
+        if (!Cache::add($flag, 1, 86400)) {
+            return false;
+        }
+        try {
+            SendEmailJob::dispatch($params);
+            return true;
+        } catch (\Throwable $error) {
+            Cache::forget($flag);
+            throw $error;
+        }
     }
 
     private function remindTrafficIsWarnValue($u, $d, $transfer_enable)
@@ -261,40 +250,47 @@ class MailService
 
         $params['template_value'] = $templateValue;
 
-        // Cache only scalar template data: object deserialization may be disabled.
-        // Rebuild legacy model entries (including __PHP_Incomplete_Class) on read.
-        // Keep the 'none' sentinel for templates that don't exist in DB.
-        $cacheKey = "mail_template:{$templateName}";
-        $cached = Cache::get($cacheKey);
-        if ($cached === 'none') {
-            $dbTemplate = null;
-        } elseif (is_array($cached)
-            && is_string($cached['subject'] ?? null)
-            && is_string($cached['content'] ?? null)) {
-            $dbTemplate = $cached;
-        } else {
-            $template = MailTemplate::where('name', $templateName)->first(['subject', 'content']);
-            $dbTemplate = $template ? [
-                'subject' => $template->subject,
-                'content' => $template->content,
-            ] : null;
-            Cache::put($cacheKey, $dbTemplate ?? 'none', 3600);
-        }
-
+        $retryable = false;
+        $errorCode = null;
+        $stage = 'template';
         try {
+            // Cache only scalar template data: object deserialization may be disabled.
+            // Rebuild legacy model entries (including __PHP_Incomplete_Class) on read.
+            // Keep the 'none' sentinel for templates that don't exist in DB.
+            $cacheKey = "mail_template:{$templateName}";
+            $cached = Cache::get($cacheKey);
+            if ($cached === 'none') {
+                $dbTemplate = null;
+            } elseif (is_array($cached)
+                && is_string($cached['subject'] ?? null)
+                && is_string($cached['content'] ?? null)) {
+                $dbTemplate = $cached;
+            } else {
+                $template = MailTemplate::where('name', $templateName)->first(['subject', 'content']);
+                $dbTemplate = $template ? [
+                    'subject' => $template->subject,
+                    'content' => $template->content,
+                ] : null;
+                Cache::put($cacheKey, $dbTemplate ?? 'none', 3600);
+            }
+
+            $stage = 'mailer';
             $mailer = self::deliveryMailer();
+            $stage = 'render';
             if ($dbTemplate) {
                 $renderVars = self::buildSafeVars($templateValue);
                 $renderedSubject = self::renderPlaceholders($dbTemplate['subject'], $renderVars);
                 $renderedContent = self::renderPlaceholders($dbTemplate['content'], $renderVars);
                 $subject = $renderedSubject ?: $subject;
 
+                $params['template_name'] = 'db:' . $templateName;
+                $stage = 'delivery';
                 $mailer->html($renderedContent, function ($message) use ($email, $subject) {
                     $message->to($email)->subject($subject);
                 });
-                $params['template_name'] = 'db:' . $templateName;
             } else {
                 $params['template_name'] = 'mail.default.' . $templateName;
+                $stage = 'delivery';
                 $mailer->send(
                     $params['template_name'],
                     $params['template_value'],
@@ -304,22 +300,38 @@ class MailService
                 );
             }
             $error = null;
-        } catch (\Exception $e) {
-            Log::error('Mail delivery failed', ['exception' => $e::class]);
-            $error = 'Mail delivery failed';
+        } catch (\Throwable $e) {
+            // SMTP 5xx is permanent; transport/network and infrastructure errors may recover.
+            $code = (int) $e->getCode();
+            $transport = $e instanceof \Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+            $retryable = $transport ? !($code >= 500 && $code <= 599)
+                : ($stage === 'template' && !$e instanceof \TypeError && !$e instanceof \InvalidArgumentException);
+            $errorCode = $transport
+                ? ($code >= 400 && $code <= 599 ? 'smtp_' . $code : 'transport_error')
+                : ($stage === 'template' ? 'template_error' : ($stage === 'mailer' ? 'mailer_configuration' : 'render_or_delivery_error'));
+            Log::error('Mail delivery failed', [
+                'exception' => $e::class, 'stage' => $stage, 'error_code' => $errorCode,
+                'retryable' => $retryable, 'delivery_id' => $params['delivery_id'] ?? null,
+            ]);
+            $error = 'Mail delivery failed [' . $errorCode . ']';
         }
         $log = [
             'email' => $params['email'],
             'subject' => $params['subject'],
             'template_name' => $params['template_name'],
             'error' => $error,
+            'delivery_id' => $params['delivery_id'] ?? (string) Str::uuid(),
+            'attempt' => (int) ($params['attempt'] ?? 1),
+            'is_final' => $error === null || !$retryable || (int) ($params['attempt'] ?? 1) >= (int) ($params['max_attempts'] ?? 1),
+            'error_stage' => $error === null ? null : $stage,
+            'error_code' => $errorCode,
         ];
         try {
             MailLog::create($log);
         } catch (\Throwable $e) {
             Log::warning('Mail delivery log write failed', ['exception' => $e::class]);
         }
-        return $log;
+        return $log + ['retryable' => $retryable];
     }
 
     private static function deliveryMailer()

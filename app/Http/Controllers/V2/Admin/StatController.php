@@ -11,7 +11,10 @@ use App\Models\StatServer;
 use App\Models\StatUser;
 use App\Models\Ticket;
 use App\Models\User;
+use App\Models\Withdrawal;
 use App\Services\ServerService;
+use App\Services\DeviceStateService;
+use App\Services\TrafficArchiveService;
 use App\Services\StatisticalService;
 use Illuminate\Http\Request;
 
@@ -37,10 +40,7 @@ class StatController extends Controller
 
     private function trafficTotals(?int $start, int $now): array
     {
-        $query = StatServer::query();
-        if ($start !== null) {
-            $query->where('record_at', '>=', $start)->where('record_at', '<', $now);
-        }
+        $query = app(TrafficArchiveService::class)->dailyRows($start, $now);
         $totals = $query->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')->first();
         return [
             'upload' => $totals->upload ?? 0,
@@ -52,23 +52,33 @@ class StatController extends Controller
     private function overview(int $todayStart, int $monthStart): array
     {
         $now = time();
-        $online = User::where('t', '>=', $now - 600)
-            ->selectRaw('COUNT(*) as online_users, SUM(online_count) as devices')
-            ->toBase()->first();
+        $online = app(DeviceStateService::class)->onlineSummary();
 
         return [
             'onlineNodes' => ServerService::countOnlineServers(),
-            'onlineDevices' => $online->devices ?: 0,
-            'onlineUsers' => (int) $online->online_users,
+            'onlineDevices' => $online['devices'],
+            'onlineUsers' => $online['users'],
             'todayTraffic' => $this->trafficTotals($todayStart, $now),
             'monthTraffic' => $this->trafficTotals($monthStart, $now),
             'totalTraffic' => $this->trafficTotals(null, $now),
         ];
     }
 
+    private function withdrawalTotals(int $monthStart, int $previousMonthStart, int $now): array
+    {
+        $paid = Withdrawal::where('status', Withdrawal::STATUS_PAID);
+        return [
+            'month_paid' => (int) (clone $paid)->where('paid_at', '>=', $monthStart)->where('paid_at', '<', $now)->sum('amount'),
+            'last_month_paid' => (int) (clone $paid)->where('paid_at', '>=', $previousMonthStart)->where('paid_at', '<', $monthStart)->sum('amount'),
+            'pending_review' => (int) Withdrawal::where('status', Withdrawal::STATUS_PENDING_REVIEW)->sum('amount'),
+            'pending_payment' => (int) Withdrawal::whereIn('status', [Withdrawal::STATUS_PENDING_PAYMENT, Withdrawal::STATUS_PAYMENT_FAILED])->sum('amount'),
+        ];
+    }
+
     public function getOverride(Request $request)
     {
         $summary = $this->overview(strtotime('today'), strtotime(date('Y-m-1')));
+        $withdrawal = $this->withdrawalTotals(strtotime(date('Y-m-1')), strtotime('-1 month', strtotime(date('Y-m-1'))), time());
         return [
             'data' => [
                 'month_income' => Order::where('created_at', '>=', strtotime(date('Y-m-1')))
@@ -99,6 +109,11 @@ class StatController extends Controller
                 'commission_last_month_payout' => CommissionLog::where('created_at', '>=', strtotime('-1 month', strtotime(date('Y-m-1'))))
                     ->where('created_at', '<', strtotime(date('Y-m-1')))
                     ->sum('get_amount'),
+                // Legacy commission_*_payout fields mean credited commission, not external payment.
+                'commission_month_withdrawal_paid' => $withdrawal['month_paid'],
+                'commission_last_month_withdrawal_paid' => $withdrawal['last_month_paid'],
+                'commission_withdrawal_pending_review' => $withdrawal['pending_review'],
+                'commission_withdrawal_pending_payment' => $withdrawal['pending_payment'],
                 // 新增统计数据
                 'online_nodes' => $summary['onlineNodes'],
                 'online_devices' => $summary['onlineDevices'],
@@ -130,9 +145,7 @@ class StatController extends Controller
             ]);
         }
 
-        $records = StatServer::query()
-            ->where('record_at', '>=', $start->timestamp)
-            ->where('record_at', '<', $end->timestamp)
+        $records = app(TrafficArchiveService::class)->dailyRows($start->timestamp, $end->timestamp)
             ->selectRaw('record_at, SUM(u) as upload, SUM(d) as download')
             ->groupBy('record_at')->orderBy('record_at')->cursor();
         $days = [];
@@ -404,6 +417,7 @@ class StatController extends Controller
             ->where('commission_balance', '>', 0)
             ->count();
 
+        $withdrawal = $this->withdrawalTotals($currentMonthStart, $lastMonthStart, time());
         return [
             'data' => [
                 // 收入相关
@@ -419,6 +433,10 @@ class StatController extends Controller
                 'lastMonthCommissionPayout' => $lastMonthCommissionPayout,
                 'commissionGrowth' => $commissionGrowth,
                 'commissionPendingTotal' => $commissionPendingTotal,
+                'currentMonthWithdrawalPaid' => $withdrawal['month_paid'],
+                'lastMonthWithdrawalPaid' => $withdrawal['last_month_paid'],
+                'withdrawalPendingReview' => $withdrawal['pending_review'],
+                'withdrawalPendingPayment' => $withdrawal['pending_payment'],
 
                 // 用户相关
                 'currentMonthNewUsers' => $currentMonthNewUsers,
