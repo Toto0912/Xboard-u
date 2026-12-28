@@ -10,7 +10,7 @@
 
 - 编辑 VLESS 或 Trojan 节点时，点击 Dest 旁的「探测」，即可查看 **REALITY 目标的 TLS 握手和证书信息**。
 - 在「系统管理 → 系统配置 → 安全设置」中，可按 IP 或 Token **限制订阅拉取频率**。两项默认关闭。
-- 插件的只读页面支持**折线图、柱状图和面积图**。安装并启用[流量趋势示例](docs/plugin-examples/README.md#试用流量趋势)后，可按日查看全站节点的上传量、下载量和总流量。
+- 插件的只读页面支持**折线图、柱状图和面积图**。安装并启用[流量趋势示例](docs/plugin-examples/README.md#流量趋势)后，可按日查看全站节点的上传量、下载量和总流量。
 
 [v2.4 起的功能与升级说明](docs/v2.4%20-%20lastest%20二次开发功能说明.md)
 
@@ -63,7 +63,7 @@ docker compose pull && docker compose up -d
 
 ## 插件开发
 
-插件开发者可沿用原版 Xboard 的 `admin_menus` 和 `admin_crud` 声明生成列表和表单。Xboard-u 还支持在只读页声明 `chart`，复用列表接口绘制折线、柱状或面积图。按需安装[流量趋势示例](docs/plugin-examples/TrafficTrend/README.md)即可查看每日上传、下载和总流量，无需重新编译管理端。参阅[插件开发指南](docs/PLUGIN-DEVELOPMENT.md)、[示例源码与 ZIP](docs/plugin-examples/README.md)和[验收记录](docs/plugin-examples/VERIFICATION.md)。
+插件开发者可沿用原版 Xboard 的 `admin_menus` 和 `admin_crud` 声明生成列表和表单。Xboard-u 还支持在只读页声明 `chart`，复用列表接口绘制折线、柱状或面积图。按需安装[流量趋势示例](docs/plugin-examples/README.md#流量趋势)即可查看每日上传、下载和总流量，无需重新编译管理端。参阅[插件开发指南](docs/PLUGIN-DEVELOPMENT.md)、[示例源码与 ZIP](docs/plugin-examples/README.md)和[验收记录](docs/plugin-examples/VERIFICATION.md)。
 
 请只安装可信的 PHP 插件。禁用插件会隐藏菜单并保留数据，卸载可能删除插件业务数据。
 
