@@ -122,7 +122,7 @@ Xboard-u 在 `GET /plugin/getPlugins` 的对应条目里补充 `admin_crud_avail
 
 ## 6. 插件只读图表
 
-要给已有插件加图表，在 `config.json` 的 `admin_crud` 中为一个只读页面增加 `chart` 即可。沿用 `admin_menus` 的可选菜单、`api.list` 的 GET 路由、管理员权限和操作日志。安装包可参考[流量趋势](plugin-examples/TrafficTrend/README.md)和[完整声明](plugin-examples/TrafficTrend/config.json)。面板不自动添加统计菜单。
+Xboard-u 从 v2.5.3 起支持插件只读图表。在 `config.json` 的 `admin_crud` 中为只读页面增加 `chart` 即可。沿用 `admin_menus` 的可选菜单、`api.list` 的 GET 路由、管理员权限和操作日志。安装包可参考[流量趋势](plugin-examples/TrafficTrend/README.md)和[完整声明](plugin-examples/TrafficTrend/config.json)。面板不自动添加统计菜单。
 
 下面的对象就是 `admin_crud.traffic`。如需同一份数据的编辑页，请另声明一个普通表格页面。图表页的 `actions.create`、`actions.edit`、`actions.delete` 均不能为 `true`，即使没有声明表单或写入路由也一样。图表声明无效时只提示该页错误，列表地址不可用时暂停查询。未声明 `chart` 的表格沿用原行为。
 
@@ -182,7 +182,7 @@ Xboard-u 在 `GET /plugin/getPlugins` 的对应条目里补充 `admin_crud_avail
 
 Xboard-u v2.5.2 忽略 `chart`，可用同一份 ZIP 打开四列只读表格。要维持旧版兼容，两个日期参数同时省略时使用默认区间，再按 `current`、`pageSize` 分页，`total` 仍是分页前行数。默认每页 20 行，示例兼容 10、20、50、100、500。旧版列表按原始字节数显示，空档显示横线。
 
-图表缓存按插件、接口、页面和日期区分，沿用管理端 30 秒有效期。手动刷新主动读取，失败后不会用旧图代替新结果。配置修改、升级、禁用和卸载沿用已有插件缓存处理。管理端自定义配色参阅[外观指南](admin-appearances/README.md)。
+图表缓存按插件、接口、页面和日期区分，沿用管理端 30 秒有效期。手动刷新主动读取，失败后不会用旧图代替新结果。配置修改、升级、禁用和卸载沿用已有插件缓存处理。
 
 ## 7. 更新与部署
 
@@ -190,7 +190,7 @@ Xboard-u v2.5.2 忽略 `chart`，可用同一份 ZIP 打开四列只读表格。
 
 ### 部署面板
 
-备份数据库和插件目录，按面板正常更新流程执行数据库迁移。`php artisan xboard:update` 已包含该步骤。手工部署至少执行一次 `php artisan migrate --force`，同步更新管理端资源并重载常驻进程。`v2_plugins` 新增两个可空字段，`migration_names` 记录迁移名，`pending_upgrade` 保存未完成的升级信息。面板迁移时应挂载现有插件目录，以便核对历史迁移。另有一张 `v2_plugin_installs` 表用于记录未完成的安装。安装完成后会删除对应的临时记录。
+备份数据库和插件目录，按面板正常更新流程执行数据库迁移。`php artisan xboard:update` 已包含该步骤。手工部署至少执行一次 `php artisan migrate --force`，同步更新管理端资源并重载常驻进程。v2.5.2 在 `v2_plugins` 中新增两个可空字段，`migration_names` 记录迁移名，`pending_upgrade` 保存未完成的升级信息。面板迁移时应挂载现有插件目录，以便核对历史迁移。另有一张 `v2_plugin_installs` 表用于记录未完成的安装。安装完成后会删除对应的临时记录。v2.5.3 的图表支持沿用现有数据结构。
 
 ### 安装与重试
 

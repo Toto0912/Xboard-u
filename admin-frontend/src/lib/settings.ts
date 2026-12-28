@@ -37,7 +37,7 @@ export function getPanelSettings(): PanelSettings {
     title: raw.title || 'Xboard',
     currency: raw.currency || 'CNY',
     currency_symbol: useCurrencySymbol.getState(),
-    version: raw.version || 'v2.5.2',
+    version: raw.version || 'v2.5.3',
     logo: raw.logo || undefined,
     timezone: raw.timezone || 'Asia/Shanghai',
     secure_path: securePath.replace(/^\/+|\/+$/g, ''),

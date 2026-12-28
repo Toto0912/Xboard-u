@@ -1,6 +1,7 @@
 <?php
 
-use App\Services\AdminAppearanceService;
+// JSON admin appearance is paused.
+// use App\Services\AdminAppearanceService;
 use App\Services\ThemeService;
 use App\Services\UpdateService;
 use Illuminate\Http\Request;
@@ -73,11 +74,12 @@ Route::get('/', function (Request $request) {
 
 //TODO:: 兼容
 Route::get('/' . admin_setting('secure_path', admin_setting('frontend_admin_path', hash('crc32b', config('app.key')))), function (Request $request) {
-    $temporaryDefault = $request->query('appearance') === 'default';
+    // JSON admin appearance is paused.
+    // $temporaryDefault = $request->query('appearance') === 'default';
     return view('admin', [
         'timezone' => config('app.timezone'),
-        'temporaryDefault' => $temporaryDefault,
-        'appearanceCss' => $temporaryDefault ? '' : app(AdminAppearanceService::class)->currentCss(),
+        // 'temporaryDefault' => $temporaryDefault,
+        // 'appearanceCss' => $temporaryDefault ? '' : app(AdminAppearanceService::class)->currentCss(),
         'title' => admin_setting('app_name', 'XBoard'),
         'currency' => admin_setting('currency', 'CNY'),
         'currency_symbol' => admin_setting('currency_symbol', '¥'),

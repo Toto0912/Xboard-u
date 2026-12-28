@@ -66,7 +66,10 @@ function Plot({ spec, points }: { spec: PluginChartSpec; points: ChartPoint[] })
               allowDecimals={spec.unit !== 'bytes' && spec.unit !== 'currency'} tickFormatter={format} />
             <Tooltip trigger={trigger} filterNull={false} isAnimationActive={false} cursor={{ stroke: 'var(--ring)', fill: 'var(--muted)' }}
               content={({ active, activeIndex }) => {
-                const point = points[Number(activeIndex)];
+                const index = activeIndex === null || activeIndex === undefined || activeIndex === ''
+                  ? Number.NaN
+                  : Number(activeIndex);
+                const point = Number.isInteger(index) ? points[index] : undefined;
                 return active && point ? detail(point) : null;
               }} />
             {spec.series.map(({ key, title }, i) => {

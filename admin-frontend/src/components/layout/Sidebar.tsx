@@ -167,7 +167,7 @@ function SidebarContent({
     ? version.startsWith('v')
       ? version
       : `v${version}`
-    : 'v2.5.2';
+    : 'v2.5.3';
   const setMobileOpen = useUiStore((s) => s.setMobileSidebarOpen);
 
   return (

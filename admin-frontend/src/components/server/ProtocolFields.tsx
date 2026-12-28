@@ -451,21 +451,21 @@ export function ProtocolFields({
         </div>
         {side !== 'client' && probeResult && currentStatus && (
           <div className={`rounded-lg border p-3.5 text-xs ${currentStatus.card}`}>
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <div className="flex shrink-0 items-center gap-2">
                 {currentStatus.icon}
                 <span className={`font-semibold ${currentStatus.title}`}>
                   {t(`serverNode.realityProbeStatus.${probeResult.status}`)}
                 </span>
-                <span className="truncate font-mono text-[11px] opacity-80">
-                  {probeResult.target}
-                </span>
               </div>
+              <span className="order-last min-w-0 basis-full wrap-anywhere font-mono text-[11px] opacity-80 sm:order-none sm:flex-1">
+                {probeResult.target}
+              </span>
               <button
                 type="button"
                 aria-label={t('common.close')}
                 onClick={() => setProbeResult(null)}
-                className="rounded-sm p-0.5 opacity-70 transition-opacity hover:opacity-100"
+                className="ml-auto shrink-0 rounded-sm p-0.5 opacity-70 transition-opacity hover:opacity-100"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
