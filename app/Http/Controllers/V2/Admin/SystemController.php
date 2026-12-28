@@ -99,9 +99,16 @@ class SystemController extends Controller
 
     public function getAuditLog(Request $request)
     {
-        $request->validate(['target_user_id' => 'sometimes|integer|min:1']);
-        $current = max(1, (int) $request->input('current', 1));
-        $pageSize = max(10, (int) $request->input('page_size', 10));
+        $params = $request->validate([
+            'target_user_id' => 'sometimes|integer|min:1',
+            'current' => 'sometimes|integer|min:1',
+            'page_size' => 'sometimes|integer|min:1|max:100',
+            'action' => 'sometimes|nullable|string|max:100',
+            'admin_id' => 'sometimes|integer|min:1',
+            'keyword' => 'sometimes|nullable|string|max:100',
+        ]);
+        $current = (int) ($params['current'] ?? 1);
+        $pageSize = (int) ($params['page_size'] ?? 10);
 
         $builder = AdminAuditLog::with('admin:id,email')
             ->orderBy('id', 'DESC')
@@ -118,13 +125,25 @@ class SystemController extends Controller
         $total = $builder->count();
         $res = $builder->forPage($current, $pageSize)->get();
 
-        return response(['data' => $res, 'total' => $total]);
+        return response()->json([
+            'status' => 'success',
+            'message' => '操作成功',
+            'data' => $res,
+            'total' => $total,
+            'current_page' => $current,
+            'per_page' => $pageSize,
+            'last_page' => (int) max(1, ceil($total / $pageSize)),
+        ]);
     }
 
     public function getHorizonFailedJobs(Request $request, JobRepository $jobRepository)
     {
-        $current = max(1, (int) $request->input('current', 1));
-        $pageSize = max(10, (int) $request->input('page_size', 20));
+        $params = $request->validate([
+            'current' => 'sometimes|integer|min:1',
+            'page_size' => 'sometimes|integer|min:1|max:100',
+        ]);
+        $current = (int) ($params['current'] ?? 1);
+        $pageSize = (int) ($params['page_size'] ?? 20);
         $offset = ($current - 1) * $pageSize;
 
         $failedJobs = collect($jobRepository->getFailed())
@@ -135,6 +154,8 @@ class SystemController extends Controller
         $total = $jobRepository->countFailed();
 
         return response()->json([
+            'status' => 'success',
+            'message' => '操作成功',
             'data' => $failedJobs,
             'total' => $total,
             'current' => $current,

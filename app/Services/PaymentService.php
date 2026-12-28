@@ -8,6 +8,7 @@ use App\Exceptions\ApiException;
 use App\Models\Payment;
 use App\Services\Plugin\PluginManager;
 use App\Services\Plugin\HookManager;
+use App\Support\SecretMask;
 
 class PaymentService
 {
@@ -174,7 +175,7 @@ class PaymentService
                 'label' => $field['label'] ?? '',
                 'placeholder' => $field['placeholder'] ?? '',
                 'description' => $field['description'] ?? '',
-                'value' => $this->config[$key] ?? $field['default'] ?? '',
+                'value' => SecretMask::maskIfSensitive((string) $key, $this->config[$key] ?? $field['default'] ?? ''),
                 'options' => $field['select_options'] ?? $field['options'] ?? []
             ];
         }

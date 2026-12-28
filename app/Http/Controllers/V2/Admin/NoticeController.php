@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\NoticeSave;
 use App\Models\Notice;
@@ -29,23 +30,27 @@ class NoticeController extends Controller
             'show',
             'popup'
         ]);
-        if (!$request->input('id')) {
+        $id = null;
+        if ($request->filled('id')) {
+            $request->validate(['id' => 'required|integer|min:1']);
+            $id = $request->integer('id');
+        }
+
+        if ($id === null) {
             if (!Notice::create($data)) {
                 return $this->fail([500, '保存失败']);
             }
         } else {
-            try {
-                $notice = Notice::find($request->input('id'));
-                if (!$notice) return $this->fail([400202, '公告不存在']);
-                $notice->update($data);
-            } catch (\Exception $e) {
+            $notice = Notice::find($id);
+            if (!$notice) {
+                return $this->fail([400202, '公告不存在']);
+            }
+            if (!$notice->update($data)) {
                 return $this->fail([500, '保存失败']);
             }
         }
         return $this->success(true);
     }
-
-
 
     public function update(NoticeSave $request)
     {
@@ -55,27 +60,37 @@ class NoticeController extends Controller
 
     public function show(Request $request)
     {
-        if (empty($request->input('id'))) {
-            return $this->fail([500, '公告ID不能为空']);
-        }
-        $notice = Notice::find($request->input('id'));
-        if (!$notice) {
-            return $this->fail([400202, '公告不存在']);
-        }
-        $notice->show = $notice->show ? 0 : 1;
-        if (!$notice->save()) {
-            return $this->fail([500, '保存失败']);
-        }
+        $request->validate([
+            'id' => 'required|integer|min:1',
+        ], [
+            'id.required' => '公告ID不能为空',
+            'id.integer' => '公告ID格式不正确',
+            'id.min' => '公告ID格式不正确',
+        ]);
 
-        return $this->success(true);
+        return DB::transaction(function () use ($request) {
+            $notice = Notice::lockForUpdate()->find($request->integer('id'));
+            if (!$notice) {
+                return $this->fail([400202, '公告不存在']);
+            }
+            $notice->show = $notice->show ? 0 : 1;
+            if (!$notice->save()) {
+                return $this->fail([500, '保存失败']);
+            }
+            return $this->success(true);
+        }, 3);
     }
 
     public function drop(Request $request)
     {
-        if (empty($request->input('id'))) {
-            return $this->fail([422, '公告ID不能为空']);
-        }
-        $notice = Notice::find($request->input('id'));
+        $request->validate([
+            'id' => 'required|integer|min:1',
+        ], [
+            'id.required' => '公告ID不能为空',
+            'id.integer' => '公告ID格式不正确',
+            'id.min' => '公告ID格式不正确',
+        ]);
+        $notice = Notice::find($request->integer('id'));
         if (!$notice) {
             return $this->fail([400202, '公告不存在']);
         }
@@ -88,21 +103,26 @@ class NoticeController extends Controller
     public function sort(Request $request)
     {
         $params = $request->validate([
-            'ids' => 'required|array'
+            'ids' => 'required|array|max:1000',
+            'ids.*' => 'required|integer|min:1|distinct',
+        ], [
+            'ids.required' => '参数有误',
+            'ids.array' => '参数有误',
+            'ids.max' => '参数有误',
+            'ids.*.integer' => '参数有误',
+            'ids.*.min' => '参数有误',
+            'ids.*.distinct' => '参数有误',
         ]);
 
-        try {
-            DB::beginTransaction();
-            foreach ($params['ids'] as $k => $v) {
-                $notice = Notice::findOrFail($v);
+        return DB::transaction(function () use ($params) {
+            foreach ($params['ids'] as $k => $id) {
+                $notice = Notice::lockForUpdate()->find($id);
+                if (!$notice) {
+                    throw new ApiException('公告不存在', 400);
+                }
                 $notice->update(['sort' => $k + 1]);
             }
-            DB::commit();
             return $this->success(true);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            \Log::error($e);
-            return $this->fail([500, '排序保存失败']);
-        }
+        }, 3);
     }
 }

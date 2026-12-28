@@ -8,6 +8,15 @@ use Illuminate\Support\Facades\Validator;
 
 class UserGenerate extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        if (!$this->has('password_mode')) {
+            $this->merge([
+                'password_mode' => $this->filled('password') ? 'specified' : 'random',
+            ]);
+        }
+    }
+
     /**
      * Get the validation rules that apply to the request.
      *
@@ -19,10 +28,10 @@ class UserGenerate extends FormRequest
             'generate_count' => 'nullable|integer|min:1|max:500',
             'expired_at' => 'nullable|integer',
             'plan_id' => 'nullable|integer',
-            'email_prefix' => 'required_without:generate_count|nullable|string',
-            'email_suffix' => 'required|string',
-            'password' => 'nullable|string',
-            'password_mode' => 'sometimes|required|in:random,specified',
+            'email_prefix' => 'required_without:generate_count|nullable|string|max:64',
+            'email_suffix' => 'required|string|max:255',
+            'password' => 'required_if:password_mode,specified|nullable|string|min:8|max:128',
+            'password_mode' => 'required|in:random,specified',
             'plan_mode' => 'sometimes|required|in:none,trial,explicit'
         ];
     }
@@ -62,7 +71,11 @@ class UserGenerate extends FormRequest
     {
         return [
             'generate_count.integer' => '生成数量必须为数字',
-            'generate_count.max' => '生成数量最大为500个'
+            'generate_count.max' => '生成数量最大为500个',
+            'password_mode.required' => '请选择密码生成方式',
+            'password.required_if' => '指定密码时密码不能为空',
+            'password.min' => '密码长度最小8位',
+            'plan_mode.required' => '请选择套餐模式',
         ];
     }
 }

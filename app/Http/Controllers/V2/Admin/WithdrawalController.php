@@ -15,6 +15,14 @@ class WithdrawalController extends Controller
 {
     public function fetch(Request $request)
     {
+        $request->validate([
+            'status' => 'sometimes|nullable|string|max:32',
+            'email' => 'sometimes|nullable|string|max:64',
+            'user_id' => 'sometimes|nullable|integer|min:1',
+            'withdraw_method' => 'sometimes|nullable|string|max:64',
+            'current' => 'sometimes|integer|min:1',
+            'pageSize' => 'sometimes|integer|min:1|max:100',
+        ]);
         $query = Withdrawal::with(['user', 'reviewOperator', 'paymentOperator']);
         if ($request->filled('status')) $query->where('status', $request->input('status'));
         if ($request->filled('email')) {
@@ -24,19 +32,14 @@ class WithdrawalController extends Controller
         if ($request->filled('user_id')) $query->where('user_id', $request->integer('user_id'));
         if ($request->filled('withdraw_method')) $query->where('withdraw_method', $request->input('withdraw_method'));
         $page = $query->latest('updated_at')->paginate(
-            min(100, max(1, $request->integer('pageSize', 20))),
+            (int) $request->input('pageSize', 20),
             ['*'],
             'page',
-            max(1, $request->integer('current', 1))
+            (int) $request->input('current', 1)
         );
+        $page->setCollection(collect($page->items())->map(fn (Withdrawal $w) => $this->summary($w)));
 
-        return response([
-            'data' => collect($page->items())->map(fn (Withdrawal $w) => $this->summary($w))->all(),
-            'total' => $page->total(),
-            'current_page' => $page->currentPage(),
-            'per_page' => $page->perPage(),
-            'last_page' => $page->lastPage(),
-        ]);
+        return $this->paginate($page);
     }
 
     public function detail(Request $request)

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ConfigSave;
 use App\Models\SubscribeTemplate;
 use App\Support\LoonTemplate;
+use App\Support\SecretMask;
 use App\Support\SubscribeTemplateValidator;
 use Illuminate\Validation\ValidationException;
 use App\Services\MailService;
@@ -14,6 +15,7 @@ use App\Services\ThemeService;
 use App\Utils\Dict;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class ConfigController extends Controller
 {
@@ -60,8 +62,11 @@ class ConfigController extends Controller
         if (blank($hookUrl)) {
             return $this->fail([422, 'Telegram Webhook地址未配置']);
         }
-        $request->validate(['telegram_bot_token' => 'nullable|string']);
-        $token = $request->input('telegram_bot_token') ?? admin_setting('telegram_bot_token');
+        $request->validate(['telegram_bot_token' => 'nullable|string|max:255']);
+        $token = $request->input('telegram_bot_token');
+        if ($token === null || SecretMask::isMasked($token) || trim($token) === '') {
+            $token = admin_setting('telegram_bot_token');
+        }
         if (blank($token)) {
             return $this->fail([422, 'Telegram Bot Token 未配置']);
         }
@@ -75,27 +80,69 @@ class ConfigController extends Controller
 
     private function registerTelegramWebhook(string $token, string $hookUrl): void
     {
-        $telegramService = new TelegramService($token);
-        $telegramService->getMe();
-        $secret = bin2hex(random_bytes(32));
-        $telegramService->setWebhook($hookUrl, $secret);
+        $secret = $this->configureTelegramWebhook($token, $hookUrl);
         DB::transaction(function () use ($token, $secret) {
             \App\Models\Setting::createOrUpdate('telegram_bot_token', $token);
             \App\Models\Setting::createOrUpdate('telegram_webhook_digest', hash_hmac('sha256', $secret, $token));
         });
         app(\App\Support\Setting::class)->flush();
-        $telegramService->registerBotCommands();
+        $this->registerBotCommandsSafely($token);
+    }
+
+    private function configureTelegramWebhook(string $token, string $hookUrl): string
+    {
+        $telegramService = new TelegramService($token);
+        $telegramService->getMe();
+        $secret = bin2hex(random_bytes(32));
+        $telegramService->setWebhook($hookUrl, $secret);
+        return $secret;
+    }
+
+    private function registerBotCommandsSafely(string $token): void
+    {
+        try {
+            (new TelegramService($token))->registerBotCommands();
+        } catch (\Throwable $e) {
+            Log::warning('Telegram bot command registration failed', ['error' => $e->getMessage()]);
+        }
+    }
+
+    public function revealSecret(Request $request)
+    {
+        $params = $request->validate([
+            'key' => ['required', 'string', \Illuminate\Validation\Rule::in(SecretMask::SENSITIVE_KEYS)],
+        ]);
+        return $this->success([
+            'key' => $params['key'],
+            'value' => (string) admin_setting($params['key'], ''),
+        ])->header('Cache-Control', 'no-store');
     }
 
     public function fetch(Request $request)
     {
         $key = $request->input('key');
-        $configMappings = $this->getConfigMappings();
+        $configMappings = $this->maskSensitiveConfig($this->getConfigMappings());
         if ($key && isset($configMappings[$key])) {
             return $this->success([$key => $configMappings[$key]]);
         }
 
         return $this->success($configMappings);
+    }
+
+    private function maskSensitiveConfig(array $mappings): array
+    {
+        foreach ($mappings as $section => &$values) {
+            if (!is_array($values)) {
+                continue;
+            }
+            foreach ($values as $key => $value) {
+                if (in_array($key, SecretMask::SENSITIVE_KEYS, true)) {
+                    $values[$key] = SecretMask::mask($value);
+                }
+            }
+        }
+        unset($values);
+        return $mappings;
     }
 
     /**
@@ -240,6 +287,11 @@ class ConfigController extends Controller
     public function save(ConfigSave $request)
     {
         $data = $request->validated();
+        foreach (SecretMask::SENSITIVE_KEYS as $secretKey) {
+            if (array_key_exists($secretKey, $data) && SecretMask::isMasked($data[$secretKey])) {
+                unset($data[$secretKey]);
+            }
+        }
         $templateKeys = [
             'subscribe_template_singbox' => 'singbox',
             'subscribe_template_clash' => 'clash',
@@ -271,32 +323,50 @@ class ConfigController extends Controller
 
         $oldToken = admin_setting('telegram_bot_token');
         $newToken = $data['telegram_bot_token'] ?? null;
-        if (filled($oldToken) && filled($newToken) && $oldToken !== $newToken
-            && ($data['telegram_bot_enable'] ?? admin_setting('telegram_bot_enable'))) {
-            $base = trim((string) ($data['telegram_webhook_url'] ?? admin_setting('telegram_webhook_url')));
-            $base = $base ?: trim((string) ($data['app_url'] ?? admin_setting('app_url')));
-            if ($base === '') {
-                return $this->fail([422, 'Telegram Webhook地址未配置']);
+        $telegramTokenChanged = false;
+        if (filled($oldToken) && filled($newToken) && $oldToken !== $newToken) {
+            $telegramTokenChanged = true;
+            if ($data['telegram_bot_enable'] ?? admin_setting('telegram_bot_enable')) {
+                $base = trim((string) ($data['telegram_webhook_url'] ?? admin_setting('telegram_webhook_url')));
+                $base = $base ?: trim((string) ($data['app_url'] ?? admin_setting('app_url')));
+                if ($base === '') {
+                    return $this->fail([422, 'Telegram Webhook地址未配置']);
+                }
+                // External side effect before any local writes; failure leaves old settings untouched.
+                $secret = $this->configureTelegramWebhook($newToken, $this->resolveTelegramWebhookUrl($base));
+                $data['telegram_webhook_digest'] = hash_hmac('sha256', $secret, $newToken);
             }
-            $this->registerTelegramWebhook($newToken, $this->resolveTelegramWebhookUrl($base));
-            unset($data['telegram_bot_token']);
         }
 
         $settings = [];
+        $templateWrites = [];
+        $themeSwitch = null;
         foreach ($data as $k => $v) {
             if (isset($templateKeys[$k])) {
-                SubscribeTemplate::setContent($templateKeys[$k], $v);
+                $templateWrites[$templateKeys[$k]] = $v;
                 continue;
             }
-            if ($k == 'frontend_theme') {
-                $themeService = app(ThemeService::class);
-                $themeService->switch($v);
+            if ($k === 'frontend_theme') {
+                $themeSwitch = $v;
                 continue;
             }
             $settings[$k] = $v;
         }
-        if ($settings !== []) {
-            admin_setting($settings);
+
+        DB::transaction(function () use ($templateWrites, $themeSwitch, $settings) {
+            foreach ($templateWrites as $name => $content) {
+                SubscribeTemplate::setContent($name, $content);
+            }
+            if ($themeSwitch !== null) {
+                app(ThemeService::class)->switch($themeSwitch);
+            }
+            if ($settings !== []) {
+                admin_setting($settings);
+            }
+        }, 3);
+        app(\App\Support\Setting::class)->flush();
+        if ($telegramTokenChanged && filled($newToken)) {
+            $this->registerBotCommandsSafely($newToken);
         }
 
         return $this->success(true);

@@ -9,6 +9,27 @@ use Illuminate\Validation\ValidationException;
 
 final class AdminListQuery
 {
+    /**
+     * Validate pagination parameters shared by admin list endpoints.
+     *
+     * @return array{0:int,1:int} [page, perPage]
+     */
+    public static function paginateParams(
+        Request $request,
+        string $pageKey = 'current',
+        string $sizeKey = 'pageSize',
+        int $default = 10,
+        int $max = 100
+    ): array {
+        $params = $request->validate([
+            $pageKey => 'sometimes|integer|min:1',
+            $sizeKey => "sometimes|integer|min:1|max:{$max}",
+        ]);
+        $page = (int) ($params[$pageKey] ?? 1);
+        $perPage = (int) ($params[$sizeKey] ?? $default);
+        return [max(1, $page), max(1, min($max, $perPage))];
+    }
+
     public static function applySimple(Request $request, Builder $builder, string $columns): void
     {
         self::validate($request, $columns);

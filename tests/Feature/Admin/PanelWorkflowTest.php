@@ -33,18 +33,26 @@ class PanelWorkflowTest extends TestCase
     public function test_batch_generation_preserves_order_and_reports_the_first_conflicting_email(): void
     {
         $url = $this->admin() . '/user/generate';
-        $params = ['email_prefix' => 'Team', 'email_suffix' => 'Example.com', 'generate_count' => 2];
-        $this->postJson($url, $params)->assertOk()->assertJsonPath('code', 0)
-            ->assertJsonPath('data.0.password', 'team_1@example.com')
+        $params = [
+            'email_prefix' => 'Team', 'email_suffix' => 'Example.com', 'generate_count' => 2,
+            'password_mode' => 'random', 'plan_mode' => 'none',
+        ];
+        $response = $this->postJson($url, $params)->assertOk()->assertJsonPath('code', 0)
+            ->assertJsonPath('data.0.email', 'team_1@example.com')
             ->assertJsonPath('data.1.email', 'team_2@example.com');
+        $rows = $response->json('data');
+        $this->assertSame(20, strlen($rows[0]['password']));
+        $this->assertTrue(password_verify($rows[0]['password'], User::byEmail('team_1@example.com')->firstOrFail()->password));
         $this->postJson($url, $params)->assertStatus(400)
             ->assertJsonPath('message', '邮箱 team_1@example.com 已存在于系统中');
 
-        $csv = $this->postJson($url, ['email_prefix' => 'Export', 'password' => 'a,b', 'download_csv' => 1] + $params)
-            ->assertOk()->assertDownload('users.csv')->streamedContent();
+        $csv = $this->postJson($url, [
+            'email_prefix' => 'Export', 'password' => 'a,bcdefg', 'password_mode' => 'specified',
+            'download_csv' => 1,
+        ] + $params)->assertOk()->assertDownload('users.csv')->streamedContent();
         [$header, $first, $last] = array_map(fn ($line) => str_getcsv($line, escape: '\\'), explode("\n", trim($csv)));
         $this->assertSame(['账号', '密码', '过期时间', 'UUID', '创建时间', '订阅地址'], $header);
-        $this->assertSame(['export_1@example.com', 'a,b', '长期有效'], array_slice($first, 0, 3));
+        $this->assertSame(['export_1@example.com', 'a,bcdefg', '长期有效'], array_slice($first, 0, 3));
         $this->assertSame('export_2@example.com', $last[0]);
         $this->assertSame(User::byEmail($last[0])->firstOrFail()->uuid, $last[3]);
     }
@@ -57,8 +65,10 @@ class PanelWorkflowTest extends TestCase
                 throw new \RuntimeException('Simulated save failure');
             }
         });
-        $this->postJson($url, ['email_prefix' => 'rollback', 'email_suffix' => 'example.com', 'generate_count' => 3])
-            ->assertStatus(500);
+        $this->postJson($url, [
+            'email_prefix' => 'rollback', 'email_suffix' => 'example.com', 'generate_count' => 3,
+            'password_mode' => 'random', 'plan_mode' => 'none',
+        ])->assertStatus(500);
         $this->assertSame(1, User::count());
     }
 

@@ -3,17 +3,12 @@
 namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Models\CommissionLog;
-use App\Models\Order;
 use App\Models\Server;
 use App\Models\Stat;
 use App\Models\StatServer;
 use App\Models\StatUser;
-use App\Models\Ticket;
 use App\Models\User;
-use App\Models\Withdrawal;
-use App\Services\ServerService;
-use App\Services\DeviceStateService;
+use App\Services\DashboardMetricsService;
 use App\Services\TrafficArchiveService;
 use App\Services\StatisticalService;
 use Illuminate\Http\Request;
@@ -21,9 +16,12 @@ use Illuminate\Http\Request;
 class StatController extends Controller
 {
     private $service;
-    public function __construct(StatisticalService $service)
+    private $metrics;
+
+    public function __construct(StatisticalService $service, DashboardMetricsService $metrics)
     {
         $this->service = $service;
+        $this->metrics = $metrics;
     }
     public function getRanking(Request $request)
     {
@@ -38,94 +36,9 @@ class StatController extends Controller
         return $this->success($this->service->getRanking($data['type'], (int) ($data['limit'] ?? 20)));
     }
 
-    private function trafficTotals(?int $start, int $now): array
-    {
-        $query = app(TrafficArchiveService::class)->dailyRows($start, $now);
-        $totals = $query->selectRaw('SUM(u) as upload, SUM(d) as download, SUM(u + d) as total')->first();
-        return [
-            'upload' => $totals->upload ?? 0,
-            'download' => $totals->download ?? 0,
-            'total' => $totals->total ?? 0,
-        ];
-    }
-
-    private function overview(int $todayStart, int $monthStart): array
-    {
-        $now = time();
-        $online = app(DeviceStateService::class)->onlineSummary();
-
-        return [
-            'onlineNodes' => ServerService::countOnlineServers(),
-            'onlineDevices' => $online['devices'],
-            'onlineUsers' => $online['users'],
-            'todayTraffic' => $this->trafficTotals($todayStart, $now),
-            'monthTraffic' => $this->trafficTotals($monthStart, $now),
-            'totalTraffic' => $this->trafficTotals(null, $now),
-        ];
-    }
-
-    private function paidIncome(int $start, int $end): int
-    {
-        return (int) Order::where('paid_at', '>=', $start)
-            ->where('paid_at', '<', $end)
-            ->whereNotIn('status', [Order::STATUS_PENDING, Order::STATUS_CANCELLED])
-            ->sum('total_amount');
-    }
-
-    private function withdrawalTotals(int $monthStart, int $previousMonthStart, int $now): array
-    {
-        $paid = Withdrawal::where('status', Withdrawal::STATUS_PAID);
-        return [
-            'month_paid' => (int) (clone $paid)->where('paid_at', '>=', $monthStart)->where('paid_at', '<', $now)->sum('amount'),
-            'last_month_paid' => (int) (clone $paid)->where('paid_at', '>=', $previousMonthStart)->where('paid_at', '<', $monthStart)->sum('amount'),
-            'pending_review' => (int) Withdrawal::where('status', Withdrawal::STATUS_PENDING_REVIEW)->sum('amount'),
-            'pending_payment' => (int) Withdrawal::whereIn('status', [Withdrawal::STATUS_PENDING_PAYMENT, Withdrawal::STATUS_PAYMENT_FAILED])->sum('amount'),
-        ];
-    }
-
     public function getOverride(Request $request)
     {
-        $today = strtotime('today');
-        $month = strtotime(date('Y-m-01'));
-        $lastMonth = strtotime('-1 month', $month);
-        $now = time();
-        $summary = $this->overview($today, $month);
-        $withdrawal = $this->withdrawalTotals($month, $lastMonth, $now);
-        return [
-            'data' => [
-                'month_income' => $this->paidIncome($month, $now),
-                'month_register_total' => User::where('created_at', '>=', strtotime(date('Y-m-1')))
-                    ->where('created_at', '<', time())
-                    ->count(),
-                'ticket_pending_total' => Ticket::where('status', 0)
-                    ->count(),
-                'commission_pending_total' => Order::where('commission_status', 0)
-                    ->where('invite_user_id', '!=', NULL)
-                    ->whereNotIn('status', [0, 2])
-                    ->where('commission_balance', '>', 0)
-                    ->count(),
-                'day_income' => $this->paidIncome($today, $now),
-                'last_month_income' => $this->paidIncome($lastMonth, $month),
-                'commission_month_payout' => CommissionLog::where('created_at', '>=', strtotime(date('Y-m-1')))
-                    ->where('created_at', '<', time())
-                    ->sum('get_amount'),
-                'commission_last_month_payout' => CommissionLog::where('created_at', '>=', strtotime('-1 month', strtotime(date('Y-m-1'))))
-                    ->where('created_at', '<', strtotime(date('Y-m-1')))
-                    ->sum('get_amount'),
-                // Legacy commission_*_payout fields mean credited commission, not external payment.
-                'commission_month_withdrawal_paid' => $withdrawal['month_paid'],
-                'commission_last_month_withdrawal_paid' => $withdrawal['last_month_paid'],
-                'commission_withdrawal_pending_review' => $withdrawal['pending_review'],
-                'commission_withdrawal_pending_payment' => $withdrawal['pending_payment'],
-                // 新增统计数据
-                'online_nodes' => $summary['onlineNodes'],
-                'online_devices' => $summary['onlineDevices'],
-                'online_users' => $summary['onlineUsers'],
-                'today_traffic' => $summary['todayTraffic'],
-                'month_traffic' => $summary['monthTraffic'],
-                'total_traffic' => $summary['totalTraffic']
-            ]
-        ];
+        return $this->success($this->metrics->overrideData());
     }
 
     /**
@@ -177,32 +90,42 @@ class StatController extends Controller
      */
     public function getOrder(Request $request)
     {
-        $request->validate([
+        $data = $request->validate([
             'start_date' => 'nullable|date_format:Y-m-d',
             'end_date' => 'nullable|date_format:Y-m-d',
             'type' => 'nullable|in:paid_total,paid_count,commission_total,commission_count',
         ]);
-
-        $query = Stat::where('record_type', 'd');
-
-        // Apply date filters
-        if ($request->input('start_date')) {
-            $query->where('record_at', '>=', strtotime($request->input('start_date')));
+        $now = time();
+        $startDate = $data['start_date'] ?? date('Y-m-d', strtotime('-365 days', $now));
+        $endDate = $data['end_date'] ?? date('Y-m-d', $now);
+        if ($endDate < $startDate) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'end_date' => 'End date must be after or equal to start date.',
+            ]);
         }
-        if ($request->input('end_date')) {
-            $query->where('record_at', '<=', strtotime($request->input('end_date') . ' 23:59:59'));
+        $startTs = strtotime($startDate . ' 00:00:00');
+        $endTs = strtotime($endDate . ' 23:59:59');
+        if (($endTs - $startTs) / 86400 > 367) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'end_date' => 'Date range cannot exceed 366 days.',
+            ]);
         }
 
-        $statistics = $query->orderBy('record_at', 'DESC')
-            ->get();
+        $base = Stat::where('record_type', 'd')->whereBetween('record_at', [$startTs, $endTs]);
+        $totals = (clone $base)
+            ->selectRaw('COALESCE(SUM(paid_total), 0) as paid_total, COALESCE(SUM(paid_count), 0) as paid_count, COALESCE(SUM(commission_total), 0) as commission_total, COALESCE(SUM(commission_count), 0) as commission_count')
+            ->first();
+        $statistics = (clone $base)
+            ->orderBy('record_at', 'DESC')
+            ->get(['record_at', 'paid_total', 'paid_count', 'commission_total', 'commission_count']);
 
         $summary = [
-            'paid_total' => 0,
-            'paid_count' => 0,
-            'commission_total' => 0,
-            'commission_count' => 0,
-            'start_date' => $request->input('start_date', $statistics->isEmpty() ? null : date('Y-m-d', $statistics->last()->record_at)),
-            'end_date' => $request->input('end_date', $statistics->isEmpty() ? null : date('Y-m-d', $statistics->first()->record_at)),
+            'paid_total' => (int) ($totals->paid_total ?? 0),
+            'paid_count' => (int) ($totals->paid_count ?? 0),
+            'commission_total' => (int) ($totals->commission_total ?? 0),
+            'commission_count' => (int) ($totals->commission_count ?? 0),
+            'start_date' => $data['start_date'] ?? ($statistics->isEmpty() ? null : date('Y-m-d', $statistics->last()->record_at)),
+            'end_date' => $data['end_date'] ?? ($statistics->isEmpty() ? null : date('Y-m-d', $statistics->first()->record_at)),
             'avg_paid_amount' => 0,
             'avg_commission_amount' => 0
         ];
@@ -210,14 +133,6 @@ class StatController extends Controller
         $dailyStats = [];
         foreach ($statistics as $statistic) {
             $date = date('Y-m-d', $statistic['record_at']);
-
-            // Update summary
-            $summary['paid_total'] += $statistic['paid_total'];
-            $summary['paid_count'] += $statistic['paid_count'];
-            $summary['commission_total'] += $statistic['commission_total'];
-            $summary['commission_count'] += $statistic['commission_count'];
-
-            // Calculate daily stats
             $dailyData = [
                 'date' => $date,
                 'paid_total' => $statistic['paid_total'],
@@ -228,11 +143,11 @@ class StatController extends Controller
                 'avg_commission_amount' => $statistic['commission_count'] > 0 ? round($statistic['commission_total'] / $statistic['commission_count'], 2) : 0
             ];
 
-            if ($request->input('type')) {
+            if ($data['type'] ?? null) {
                 $dailyStats[] = [
                     'date' => $date,
-                    'value' => $statistic[$request->input('type')],
-                    'type' => $this->getTypeLabel($request->input('type'))
+                    'value' => $statistic[$data['type']],
+                    'type' => $this->getTypeLabel($data['type'])
                 ];
             } else {
                 $dailyStats[] = $dailyData;
@@ -252,14 +167,10 @@ class StatController extends Controller
             ? round(($summary['commission_total'] / $summary['paid_total']) * 100, 2)
             : 0;
 
-        return [
-            'code' => 0,
-            'message' => 'success',
-            'data' => [
-                'list' => array_reverse($dailyStats),
-                'summary' => $summary,
-            ]
-        ];
+        return $this->success([
+            'list' => array_reverse($dailyStats),
+            'summary' => $summary,
+        ]);
     }
 
     /**
@@ -296,23 +207,28 @@ class StatController extends Controller
     public function getStatUser(Request $request)
     {
         $request->validate([
-            'user_id' => 'required|integer'
+            'user_id' => 'required|integer|min:1'
         ]);
+        [$page, $pageSize] = \App\Support\AdminListQuery::paginateParams($request, 'page', 'pageSize', 10, 100);
 
         $retentionStart = TrafficArchiveService::detailRetentionStart();
-        $pageSize = $request->input('pageSize', 10);
         $records = StatUser::orderBy('record_at', 'DESC')
-            ->where('user_id', $request->input('user_id'))
+            ->where('user_id', $request->integer('user_id'))
             ->where('record_type', 'd')
             ->where('record_at', '>=', $retentionStart)
-            ->paginate($pageSize);
+            ->paginate($pageSize, ['*'], 'page', $page);
 
         $data = $records->items();
-        return [
+        return response()->json([
+            'status' => 'success',
+            'message' => '操作成功',
             'data' => $data,
             'total' => $records->total(),
+            'current_page' => $records->currentPage(),
+            'per_page' => $records->perPage(),
+            'last_page' => $records->lastPage(),
             'retention_start' => $retentionStart,
-        ];
+        ]);
     }
 
     public function getStatRecord(Request $request)
@@ -325,9 +241,7 @@ class StatController extends Controller
         $today = now()->startOfDay();
         $this->service->setStartAt($data['start_at'] ?? $today->timestamp);
         $this->service->setEndAt($data['end_at'] ?? $today->copy()->addDay()->timestamp);
-        return [
-            'data' => $this->service->getStatRecord($data['type'])
-        ];
+        return $this->success($this->service->getStatRecord($data['type']));
     }
 
     /**
@@ -335,119 +249,7 @@ class StatController extends Controller
      */
     public function getStats()
     {
-        $currentMonthStart = strtotime(date('Y-m-01'));
-        $lastMonthStart = strtotime('-1 month', $currentMonthStart);
-        $twoMonthsAgoStart = strtotime('-2 month', $currentMonthStart);
-
-        // Today's start timestamp
-        $todayStart = strtotime('today');
-        $yesterdayStart = strtotime('-1 day', $todayStart);
-
-        $summary = $this->overview($todayStart, $currentMonthStart);
-
-        // Use the same recognition date and statuses as the daily order report.
-        $now = time();
-        $todayIncome = $this->paidIncome($todayStart, $now);
-        $yesterdayIncome = $this->paidIncome($yesterdayStart, $todayStart);
-        $currentMonthIncome = $this->paidIncome($currentMonthStart, $now);
-        $lastMonthIncome = $this->paidIncome($lastMonthStart, $currentMonthStart);
-
-        // Last month commission payout
-        $lastMonthCommissionPayout = CommissionLog::where('created_at', '>=', $lastMonthStart)
-            ->where('created_at', '<', $currentMonthStart)
-            ->sum('get_amount');
-
-        // Current month commission payout
-        $currentMonthCommissionPayout = CommissionLog::where('created_at', '>=', $currentMonthStart)
-            ->where('created_at', '<', time())
-            ->sum('get_amount');
-
-        // Current month new users
-        $currentMonthNewUsers = User::where('created_at', '>=', $currentMonthStart)
-            ->where('created_at', '<', time())
-            ->count();
-
-        // Total users
-        $totalUsers = User::count();
-
-        // Active users (users with valid subscription)
-        $activeUsers = User::where(function ($query) {
-            $query->where('expired_at', '>=', time())
-                ->orWhere('expired_at', NULL);
-        })->count();
-
-        // Previous month income for growth calculation
-        $twoMonthsAgoIncome = Order::where('created_at', '>=', $twoMonthsAgoStart)
-            ->where('created_at', '<', $lastMonthStart)
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-
-        // Previous month commission for growth calculation
-        $twoMonthsAgoCommission = CommissionLog::where('created_at', '>=', $twoMonthsAgoStart)
-            ->where('created_at', '<', $lastMonthStart)
-            ->sum('get_amount');
-
-        // Previous month users for growth calculation
-        $lastMonthNewUsers = User::where('created_at', '>=', $lastMonthStart)
-            ->where('created_at', '<', $currentMonthStart)
-            ->count();
-
-        // Calculate growth rates
-        $monthIncomeGrowth = $lastMonthIncome > 0 ? round(($currentMonthIncome - $lastMonthIncome) / $lastMonthIncome * 100, 1) : 0;
-        $lastMonthIncomeGrowth = $twoMonthsAgoIncome > 0 ? round(($lastMonthIncome - $twoMonthsAgoIncome) / $twoMonthsAgoIncome * 100, 1) : 0;
-        $commissionGrowth = $twoMonthsAgoCommission > 0 ? round(($lastMonthCommissionPayout - $twoMonthsAgoCommission) / $twoMonthsAgoCommission * 100, 1) : 0;
-        $userGrowth = $lastMonthNewUsers > 0 ? round(($currentMonthNewUsers - $lastMonthNewUsers) / $lastMonthNewUsers * 100, 1) : 0;
-        $dayIncomeGrowth = $yesterdayIncome > 0 ? round(($todayIncome - $yesterdayIncome) / $yesterdayIncome * 100, 1) : 0;
-
-        // 获取待处理工单和佣金数据
-        $ticketPendingTotal = Ticket::where('status', 0)->count();
-        $commissionPendingTotal = Order::where('commission_status', 0)
-            ->where('invite_user_id', '!=', NULL)
-            ->whereIn('status', [Order::STATUS_COMPLETED])
-            ->where('commission_balance', '>', 0)
-            ->count();
-
-        $withdrawal = $this->withdrawalTotals($currentMonthStart, $lastMonthStart, time());
-        return [
-            'data' => [
-                // 收入相关
-                'todayIncome' => $todayIncome,
-                'dayIncomeGrowth' => $dayIncomeGrowth,
-                'currentMonthIncome' => $currentMonthIncome,
-                'lastMonthIncome' => $lastMonthIncome,
-                'monthIncomeGrowth' => $monthIncomeGrowth,
-                'lastMonthIncomeGrowth' => $lastMonthIncomeGrowth,
-
-                // 佣金相关
-                'currentMonthCommissionPayout' => $currentMonthCommissionPayout,
-                'lastMonthCommissionPayout' => $lastMonthCommissionPayout,
-                'commissionGrowth' => $commissionGrowth,
-                'commissionPendingTotal' => $commissionPendingTotal,
-                'currentMonthWithdrawalPaid' => $withdrawal['month_paid'],
-                'lastMonthWithdrawalPaid' => $withdrawal['last_month_paid'],
-                'withdrawalPendingReview' => $withdrawal['pending_review'],
-                'withdrawalPendingPayment' => $withdrawal['pending_payment'],
-
-                // 用户相关
-                'currentMonthNewUsers' => $currentMonthNewUsers,
-                'totalUsers' => $totalUsers,
-                'activeUsers' => $activeUsers,
-                'userGrowth' => $userGrowth,
-                'onlineUsers' => $summary['onlineUsers'],
-                'onlineDevices' => $summary['onlineDevices'],
-
-                // 工单相关
-                'ticketPendingTotal' => $ticketPendingTotal,
-
-                // 节点相关
-                'onlineNodes' => $summary['onlineNodes'],
-
-                // 流量统计
-                'todayTraffic' => $summary['todayTraffic'],
-                'monthTraffic' => $summary['monthTraffic'],
-                'totalTraffic' => $summary['totalTraffic']
-            ]
-        ];
+        return $this->success($this->metrics->statsData());
     }
 
     /**
@@ -519,11 +321,13 @@ class StatController extends Controller
             ];
         }
 
-        return [
+        return response()->json([
+            'status' => 'success',
+            'message' => '操作成功',
             'timestamp' => date('c'),
             'data' => $result,
             'retention_start' => $retentionStart,
             'truncated' => $requestedStart < $retentionStart,
-        ];
+        ]);
     }
 }

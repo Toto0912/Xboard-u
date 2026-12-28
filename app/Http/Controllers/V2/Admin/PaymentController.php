@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Services\PaymentService;
+use App\Support\SecretMask;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,6 +28,7 @@ class PaymentController extends Controller
         $payments = Payment::orderBy('sort', 'ASC')->get()->makeVisible('config');
         foreach ($payments as $k => $v) {
             $v->payment = $this->normalizePaymentMethod((string) $v->payment);
+            $v->config = SecretMask::maskConfig(is_array($v->config) ? $v->config : []);
             $notifyUrl = url("/api/v1/guest/payment/notify/{$v->payment}/{$v->uuid}");
             if ($v->notify_domain) {
                 $parseUrl = parse_url($notifyUrl);
@@ -66,13 +68,17 @@ class PaymentController extends Controller
         if ($id === null) {
             return $this->fail([400202, '支付方式不存在']);
         }
-        $payment = Payment::find($id);
-        if (!$payment)
-            return $this->fail([400202, '支付方式不存在']);
-        $payment->enable = !$payment->enable;
-        if (!$payment->save())
-            return $this->fail([500, '保存失败']);
-        return $this->success(true);
+        return DB::transaction(function () use ($id) {
+            $payment = Payment::lockForUpdate()->find($id);
+            if (!$payment) {
+                return $this->fail([400202, '支付方式不存在']);
+            }
+            $payment->enable = !$payment->enable;
+            if (!$payment->save()) {
+                return $this->fail([500, '保存失败']);
+            }
+            return $this->success(true);
+        }, 3);
     }
 
     public function save(Request $request)
@@ -112,6 +118,7 @@ class PaymentController extends Controller
         }
         $params['config'] = $config;
         $params['payment'] = $this->normalizePaymentMethod($params['payment']);
+        $containsMaskedSecret = $this->configContainsMaskedSecret($config);
         if (array_key_exists('notify_domain', $params) && $params['notify_domain'] !== null) {
             $domain = $this->normalizeNotifyDomain($params['notify_domain']);
             if ($domain === null) {
@@ -129,11 +136,12 @@ class PaymentController extends Controller
                 return $this->fail([422, '不支持的支付方式']);
             }
             try {
-                return DB::transaction(function () use ($id, $params) {
+                return DB::transaction(function () use ($id, $params, $config) {
                     $payment = Payment::lockForUpdate()->find($id);
                     if (!$payment) {
                         return $this->fail([400202, '支付方式不存在']);
                     }
+                    $params['config'] = $this->mergeMaskedSecrets($config, is_array($payment->config) ? $payment->config : []);
                     if (!$payment->update($params)) {
                         throw new \RuntimeException('Payment update failed.');
                     }
@@ -146,6 +154,9 @@ class PaymentController extends Controller
         }
         if (!in_array($params['payment'], $this->availablePaymentMethods(), true)) {
             return $this->fail([422, '不支持的支付方式']);
+        }
+        if ($containsMaskedSecret) {
+            $params['config'] = $this->mergeMaskedSecrets($config, []);
         }
         $params['uuid'] = Helper::randomChar(8);
         try {
@@ -223,6 +234,31 @@ class PaymentController extends Controller
     private function normalizePaymentMethod(string $method): string
     {
         return PaymentService::resolvePaymentMethod($method, $this->availablePaymentMethods());
+    }
+
+    private function configContainsMaskedSecret(array $config): bool
+    {
+        foreach ($config as $value) {
+            if (SecretMask::isMasked($value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function mergeMaskedSecrets(array $config, array $existing): array
+    {
+        foreach ($config as $key => $value) {
+            if (!SecretMask::isMasked($value)) {
+                continue;
+            }
+            if (array_key_exists($key, $existing)) {
+                $config[$key] = $existing[$key];
+            } else {
+                unset($config[$key]);
+            }
+        }
+        return $config;
     }
 
     private function normalizeNotifyDomain(string $domain): ?string

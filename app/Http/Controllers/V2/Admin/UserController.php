@@ -279,8 +279,8 @@ class UserController extends Controller
         if (!$user) {
             return $this->fail([400202, '用户不存在']);
         }
-        $user = HookManager::filter('admin.user.detail', $user, $request);
-        return $this->success($user);
+        $filtered = HookManager::filter('admin.user.detail', $user, $request);
+        return $this->success($filtered instanceof User ? self::transformUserData($filtered) : $filtered);
     }
 
     public function setInviteUser(Request $request)
@@ -543,9 +543,7 @@ class UserController extends Controller
                             Helper::getSubscribeUrl($user->token)
                         ];
                         if ($spreadsheetSafe) {
-                            foreach ([0, 6, 7] as $index) {
-                                if (preg_match('/^[\s]*[=+\-@]/u', (string) $row[$index])) $row[$index] = "'" . $row[$index];
-                            }
+                            $row = \App\Support\SpreadsheetSafe::row($row);
                         }
                         fputcsv($output, $row);
                     } catch (\Exception $e) {
@@ -600,19 +598,19 @@ class UserController extends Controller
                 return $this->fail([500, '生成失败']);
             }
             $request->attributes->set('lifecycle_audit_targets', [$user->id]);
-            return $request->filled('password_mode')
-                ? $this->success($this->generatedUserRow($user, $password))->header('Cache-Control', 'no-store')
-                : $this->success(true);
+            return $this->success($this->generatedUserRow($user, $password))->header('Cache-Control', 'no-store');
         }
     }
 
     private function generationPassword(Request $request, string $email): string
     {
-        if ($request->input('password_mode') !== 'random') return $request->input('password') ?? $email;
-        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
-        $password = '';
-        for ($i = 0; $i < 20; $i++) $password .= $alphabet[random_int(0, strlen($alphabet) - 1)];
-        return $password;
+        if ($request->input('password_mode') !== 'specified') {
+            $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+            $password = '';
+            for ($i = 0; $i < 20; $i++) $password .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+            return $password;
+        }
+        return (string) $request->input('password');
     }
 
     private function generationPlanId(Request $request): ?int

@@ -117,8 +117,11 @@ class UserLifecycleDesignTest extends TestCase
         foreach ($rows as $entry) $this->assertTrue(password_verify($entry['password'], User::byEmail($entry['email'])->firstOrFail()->password));
         $this->postJson($root.'/generate', array_replace($base, ['email_prefix' => 'trials','plan_mode' => 'trial','generate_count' => 2]))->assertStatus(409);
         $this->assertFalse(User::byEmail('trials_1@example.test')->exists());
-        $this->postJson($root.'/generate', ['email_prefix' => 'legacy','email_suffix' => 'example.test'])->assertOk()->assertJsonPath('data', true);
-        $this->assertTrue(password_verify('legacy@example.test', User::byEmail('legacy@example.test')->firstOrFail()->password));
+        $legacyRow = $this->postJson($root.'/generate', ['email_prefix' => 'legacy','email_suffix' => 'example.test'])
+            ->assertOk()->json('data');
+        $this->assertSame('legacy@example.test', $legacyRow['email']);
+        $this->assertNotSame('legacy@example.test', $legacyRow['password']);
+        $this->assertTrue(password_verify($legacyRow['password'], User::byEmail('legacy@example.test')->firstOrFail()->password));
         $this->assertEquals($plan->id, User::byEmail('legacy@example.test')->firstOrFail()->plan_id);
         $csv = $this->postJson($root.'/generate', $base + ['email_prefix' => 'csv','generate_count' => 1,'download_csv' => true])->assertOk()->streamedContent();
         $row = str_getcsv(explode("\n", trim($csv))[1], escape: '\\');

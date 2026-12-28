@@ -115,8 +115,8 @@ class PlanModuleAuditTest extends TestCase
             ->assertJsonPath('message', '该订阅不存在');
 
         $this->postJson($root.'/sort', ['ids' => [$other->id, 'bad']])->assertUnprocessable();
-        $this->postJson($root.'/sort', ['ids' => [$other->id, 999999]])->assertStatus(500)
-            ->assertJsonPath('message', '保存失败');
+        $this->postJson($root.'/sort', ['ids' => [$other->id, 999999]])->assertStatus(400)
+            ->assertJsonPath('message', '该订阅不存在');
         $this->assertSame(0, (int) $other->fresh()->sort);
         $this->postJson($root.'/sort', ['ids' => [$other->id, $plan->id]])->assertOk();
         $this->assertSame(1, (int) $other->fresh()->sort);

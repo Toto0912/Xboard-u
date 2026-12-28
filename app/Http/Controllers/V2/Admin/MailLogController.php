@@ -64,9 +64,6 @@ class MailLogController extends Controller
                 page: (int) ($params['current'] ?? 1)
             );
 
-        return response()->json([
-            'data' => $page->items(),
-            'total' => $page->total(),
-        ]);
+        return $this->paginate($page);
     }
 }

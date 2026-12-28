@@ -23,17 +23,17 @@ class CouponGenerate extends FormRequest
     {
         return [
             'generate_count' => 'nullable|integer|min:0|max:500',
-            'name' => 'required',
+            'name' => 'required|string|max:255',
             'type' => 'required|in:1,2',
             'value' => (int) $this->input('type') === 2 ? 'required|integer|between:1,100' : 'required|integer|min:1',
             'started_at' => 'required|integer',
-            'ended_at' => 'required|integer',
-            'limit_use' => 'nullable|integer',
-            'limit_use_with_user' => 'nullable|integer',
-            'limit_plan_ids' => 'nullable|array',
-            'limit_period' => 'nullable|array',
+            'ended_at' => 'required|integer|gt:started_at',
+            'limit_use' => 'nullable|integer|min:0',
+            'limit_use_with_user' => 'nullable|integer|min:0',
+            'limit_plan_ids' => 'nullable|array|max:100',
+            'limit_period' => 'nullable|array|max:20',
             'limit_period.*' => 'string',
-            'code' => ''
+            'code' => 'nullable|string|max:64|regex:/^[A-Za-z0-9_-]*$/'
         ];
     }
 

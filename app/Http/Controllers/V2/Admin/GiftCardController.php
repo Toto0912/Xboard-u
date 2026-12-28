@@ -8,6 +8,7 @@ use App\Models\GiftCardTemplate;
 use App\Models\GiftCardUsage;
 use App\Exceptions\ApiException;
 use App\Services\PlanReferenceService;
+use App\Support\SpreadsheetSafe;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
@@ -24,7 +25,7 @@ class GiftCardController extends Controller
             'type' => 'integer|min:1|max:10',
             'status' => 'integer|in:0,1',
             'page' => 'integer|min:1',
-            'per_page' => 'integer|min:1|max:1000',
+            'per_page' => 'integer|min:1|max:500',
         ]);
 
         $query = GiftCardTemplate::withCount(['codes', 'usages as used_count']);
@@ -77,7 +78,7 @@ class GiftCardController extends Controller
     {
         $request->validate([
             'name' => 'required|string|max:255',
-            'description' => 'nullable|string',
+            'description' => 'nullable|string|max:2000',
             'type' => [
                 'required',
                 'integer',
@@ -86,7 +87,7 @@ class GiftCardController extends Controller
             'status' => 'boolean',
             'conditions' => 'nullable|array',
             'rewards' => 'required|array',
-            'rewards.random_rewards' => 'sometimes|array|list|min:1',
+            'rewards.random_rewards' => 'sometimes|array|list|min:1|max:1000',
             'rewards.random_rewards.*.weight' => 'required|integer|min:1|max:2147483647',
             'limits' => 'nullable|array',
             'special_config' => 'nullable|array',
@@ -146,7 +147,7 @@ class GiftCardController extends Controller
         $validatedData = $request->validate([
             'id' => 'required|integer|exists:v2_gift_card_template,id',
             'name' => 'sometimes|required|string|max:255',
-            'description' => 'sometimes|nullable|string',
+            'description' => 'sometimes|nullable|string|max:2000',
             'type' => [
                 'sometimes',
                 'required',
@@ -156,7 +157,7 @@ class GiftCardController extends Controller
             'status' => 'sometimes|boolean',
             'conditions' => 'sometimes|nullable|array',
             'rewards' => 'sometimes|required|array',
-            'rewards.random_rewards' => 'sometimes|array|list|min:1',
+            'rewards.random_rewards' => 'sometimes|array|list|min:1|max:1000',
             'rewards.random_rewards.*.weight' => 'required|integer|min:1|max:2147483647',
             'limits' => 'sometimes|nullable|array',
             'special_config' => 'sometimes|nullable|array',
@@ -184,12 +185,20 @@ class GiftCardController extends Controller
                 // Validating pool weights must preserve the other reward fields accepted by this API.
                 $updateData['rewards'] = $request->input('rewards');
             }
-            DB::transaction(function () use ($template, $updateData) {
+            $updated = DB::transaction(function () use ($template, $updateData) {
+                $locked = GiftCardTemplate::lockForUpdate()->find($template->id);
+                if (!$locked) {
+                    return null;
+                }
                 PlanReferenceService::lock(PlanReferenceService::giftIds($updateData['rewards'] ?? [], $updateData['conditions'] ?? []));
-                $template->update($updateData);
+                $locked->update($updateData);
+                return $locked;
             }, 3);
+            if (!$updated) {
+                return $this->fail([404, '模板不存在']);
+            }
 
-            return $this->success($template->fresh());
+            return $this->success($updated->fresh());
         } catch (ApiException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -244,7 +253,7 @@ class GiftCardController extends Controller
             'template_id' => 'required|integer|exists:v2_gift_card_template,id',
             'count' => 'required|integer|min:1|max:10000',
             'prefix' => 'nullable|string|max:10|regex:/^[A-Z0-9]*$/',
-            'expires_hours' => 'nullable|integer|min:1',
+            'expires_hours' => 'nullable|integer|min:1|max:87600',
             'max_usage' => 'integer|min:1|max:1000',
         ], [
             'template_id.required' => '请选择礼品卡模板',
@@ -305,7 +314,7 @@ class GiftCardController extends Controller
                         $usedBy = $code->user_id ?? '';
                         $usedAt = $code->used_at ? date('Y-m-d H:i:s', $code->used_at) : '';
                         $remark = $code->remark ?? '';
-                        fputcsv($handle, [
+                        fputcsv($handle, SpreadsheetSafe::row([
                             $code->code,
                             $code->prefix ?? '',
                             $expireDate,
@@ -319,7 +328,7 @@ class GiftCardController extends Controller
                             $usedBy,
                             $usedAt,
                             $remark,
-                        ]);
+                        ]));
                     }
                     fclose($handle);
                 };
@@ -418,13 +427,27 @@ class GiftCardController extends Controller
         }
 
         try {
-            if ($request->input('action') === 'disable') {
-                $code->markAsDisabled();
-            } else {
-                if ($code->status === GiftCardCode::STATUS_DISABLED) {
-                    $code->status = GiftCardCode::STATUS_UNUSED;
-                    $code->save();
+            $updated = DB::transaction(function () use ($code, $request) {
+                $locked = GiftCardCode::lockForUpdate()->find($code->id);
+                if (!$locked) {
+                    return null;
                 }
+                if ($request->input('action') === 'disable') {
+                    $locked->markAsDisabled();
+                } elseif ($locked->status === GiftCardCode::STATUS_DISABLED) {
+                    if ($locked->expires_at && $locked->expires_at < time()) {
+                        $locked->status = GiftCardCode::STATUS_EXPIRED;
+                    } elseif ($locked->usage_count >= $locked->max_usage) {
+                        $locked->status = GiftCardCode::STATUS_USED;
+                    } else {
+                        $locked->status = GiftCardCode::STATUS_UNUSED;
+                    }
+                    $locked->save();
+                }
+                return $locked;
+            }, 3);
+            if (!$updated) {
+                return $this->fail([404, '兑换码不存在']);
             }
 
             return $this->success([

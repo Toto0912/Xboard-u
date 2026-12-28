@@ -2,10 +2,22 @@
 
 namespace App\Http\Requests\Admin;
 
+use App\Support\SecretMask;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ConfigSave extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $data = $this->all();
+        foreach (SecretMask::SENSITIVE_KEYS as $key) {
+            if (array_key_exists($key, $data) && SecretMask::isMasked($data[$key])) {
+                unset($data[$key]);
+            }
+        }
+        $this->replace($data);
+    }
+
     const RULES = [
         // invite & commission
         'invite_force' => '',

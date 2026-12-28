@@ -35,7 +35,9 @@ class TicketController extends Controller
         }
         $ticket->messages->each(fn($msg) => $msg->setRelation('ticket', $ticket));
         $result = $ticket->toArray();
-        $result['user'] = UserController::transformUserData($ticket->user);
+        $result['user'] = $ticket->user
+            ? UserController::transformUserData($ticket->user)
+            : null;
 
         return $this->success($result);
     }
@@ -47,16 +49,23 @@ class TicketController extends Controller
      */
     private function fetchTickets(Request $request)
     {
+        $request->validate([
+            'status' => 'sometimes|integer|in:0,1',
+            'reply_status' => 'sometimes|array',
+            'reply_status.*' => 'integer|in:0,1',
+            'email' => 'sometimes|nullable|string|max:64',
+        ]);
+        [$page, $pageSize] = AdminListQuery::paginateParams($request, 'current', 'pageSize', 10, 100);
         $ticketModel = Ticket::with('user')
             ->when($request->has('status'), function ($query) use ($request) {
-                $query->where('status', $request->input('status'));
+                $query->where('status', $request->integer('status'));
             })
             ->when($request->has('reply_status'), function ($query) use ($request) {
                 $query->whereIn('reply_status', $request->input('reply_status'));
             })
             ->when($request->filled('email'), function ($query) use ($request) {
                 $query->whereHas('user', function ($q) use ($request) {
-                    $q->where('email', User::normalizeEmail($request->input('email')));
+                    $q->where('email', 'like', '%' . User::normalizeEmail($request->input('email')) . '%');
                 });
             });
 
@@ -65,31 +74,33 @@ class TicketController extends Controller
         $tickets = $ticketModel
             ->latest('updated_at')
             ->paginate(
-                perPage: $request->integer('pageSize', 10),
-                page: $request->integer('current', 1)
+                perPage: $pageSize,
+                page: $page
             );
 
         // 获取items然后映射转换
-        $items = collect($tickets->items())->map(function ($ticket) {
+        $tickets->through(function ($ticket) {
             $ticketData = $ticket->toArray();
-            $ticketData['user'] = UserController::transformUserData($ticket->user);
+            $ticketData['user'] = $ticket->user
+                ? UserController::transformUserData($ticket->user)
+                : null;
             return $ticketData;
-        })->all();
+        });
 
-        return response([
-            'data' => $items,
-            'total' => $tickets->total()
-        ]);
+        return $this->paginate($tickets);
     }
 
     public function reply(Request $request)
     {
         $request->validate([
-            'id' => 'required|numeric',
-            'message' => 'required|string'
+            'id' => 'required|integer|min:1',
+            'message' => 'required|string|max:20000'
         ], [
             'id.required' => '工单ID不能为空',
-            'message.required' => '消息不能为空'
+            'id.integer' => '工单ID格式不正确',
+            'id.min' => '工单ID格式不正确',
+            'message.required' => '消息不能为空',
+            'message.max' => '消息内容不能超过20000个字符'
         ]);
         $ticketService = new TicketService();
         $ticketService->replyByAdmin(
@@ -103,9 +114,11 @@ class TicketController extends Controller
     public function close(Request $request)
     {
         $request->validate([
-            'id' => 'required|numeric'
+            'id' => 'required|integer|min:1'
         ], [
-            'id.required' => '工单ID不能为空'
+            'id.required' => '工单ID不能为空',
+            'id.integer' => '工单ID格式不正确',
+            'id.min' => '工单ID格式不正确'
         ]);
         try {
             $ticket = Ticket::findOrFail($request->input('id'));

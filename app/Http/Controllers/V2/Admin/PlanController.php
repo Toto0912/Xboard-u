@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\V2\Admin;
 
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PlanSave;
 use App\Models\Coupon;
@@ -191,24 +192,19 @@ class PlanController extends Controller
     public function sort(Request $request)
     {
         $params = $request->validate([
-            'ids' => 'required|array|list',
+            'ids' => 'required|array|list|max:1000',
             'ids.*' => 'integer|min:1|distinct'
         ]);
 
-        try {
-            DB::beginTransaction();
+        return DB::transaction(function () use ($params) {
             foreach ($params['ids'] as $k => $v) {
-                $plan = Plan::find($v);
-                if (!$plan || !$plan->update(['sort' => $k + 1])) {
-                    throw new \Exception();
+                $plan = Plan::lockForUpdate()->find($v);
+                if (!$plan) {
+                    throw new ApiException('该订阅不存在', 400);
                 }
+                $plan->update(['sort' => $k + 1]);
             }
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error($e);
-            return $this->fail([500, '保存失败']);
-        }
-        return $this->success(true);
+            return $this->success(true);
+        }, 3);
     }
 }

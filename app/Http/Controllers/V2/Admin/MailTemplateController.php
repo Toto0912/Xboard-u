@@ -92,13 +92,17 @@ class MailTemplateController extends Controller
 
     public function test(Request $request)
     {
-        $name = $request->input('name');
+        $params = $request->validate([
+            'name' => 'required|string|max:100',
+            'email' => 'nullable|email:strict|max:64',
+        ]);
+        $name = $params['name'];
         $meta = MailTemplate::getMeta($name);
         if (!$meta) {
             return $this->fail([404, '模板不存在']);
         }
 
-        $email = $request->input('email', $request->user()->email);
+        $email = $params['email'] ?? $request->user()->email;
         $testVars = $this->getTestVars($name);
 
         try {

@@ -14,10 +14,10 @@ class KnowledgeSave extends FormRequest
     public function rules()
     {
         return [
-            'category' => 'required',
-            'language' => 'required',
-            'title' => 'required',
-            'body' => 'required',
+            'category' => 'required|string|max:100',
+            'language' => 'required|string|max:16',
+            'title' => 'required|string|max:255',
+            'body' => 'required|string|max:500000',
             'show' => 'nullable|boolean'
         ];
     }

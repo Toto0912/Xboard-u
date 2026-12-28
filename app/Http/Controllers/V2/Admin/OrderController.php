@@ -40,8 +40,7 @@ class OrderController extends Controller
 
     public function fetch(Request $request)
     {
-        $current = $request->input('current', 1);
-        $pageSize = $request->input('pageSize', 10);
+        [$current, $pageSize] = \App\Support\AdminListQuery::paginateParams($request, 'current', 'pageSize', 10, 100);
         $orderModel = Order::with('plan:id,name');
 
         if ($request->boolean('is_commission')) {
@@ -59,7 +58,6 @@ class OrderController extends Controller
                 perPage: $pageSize,
                 page: $current
             );
-
         $paginatedResults->getCollection()->transform(function ($order) {
             $orderArray = $order->toArray();
             $orderArray['period'] = PlanService::getLegacyPeriod((string) $order->period);
@@ -359,7 +357,10 @@ class OrderController extends Controller
             'trade_no' => 'required|string|max:64',
             'refund_reference' => 'nullable|string|max:128',
         ]);
-        $order = Order::query()->useWritePdo()->where('trade_no', $input['trade_no'])->firstOrFail();
+        $order = Order::query()->useWritePdo()->where('trade_no', $input['trade_no'])->first();
+        if (!$order) {
+            return $this->fail([400202, '订单不存在']);
+        }
         $reference = trim($input['refund_reference'] ?? '');
 
         try {

@@ -35,12 +35,12 @@ class UserModuleAuditTest extends TestCase
         return '/api/v2/'.hash('crc32b', config('app.key')).'/user';
     }
 
-    public function test_details_preserve_historical_amount_units_and_reject_missing_or_invalid_ids(): void
+    public function test_details_use_yuan_units_and_reject_missing_or_invalid_ids(): void
     {
         $root = $this->root();
         $user = $this->user(['balance' => 1234, 'commission_balance' => 567]);
         $this->getJson($root.'/getUserInfoById?id='.$user->id)->assertOk()
-            ->assertJsonPath('data.balance', 1234)->assertJsonPath('data.commission_balance', 567);
+            ->assertJsonPath('data.balance', 12.34)->assertJsonPath('data.commission_balance', 5.67);
         $this->postJson($root.'/fetch', ['filter' => [['id' => 'id', 'value' => 'eq:'.$user->id]]])
             ->assertOk()->assertJsonPath('data.0.balance', 12.34)->assertJsonPath('data.0.commission_balance', 5.67);
         $this->getJson($root.'/getUserInfoById?id=999999')->assertStatus(400)
@@ -53,7 +53,10 @@ class UserModuleAuditTest extends TestCase
     public function test_missing_explicit_plan_does_not_create_single_or_batch_users(): void
     {
         $root = $this->root();
-        $data = ['email_prefix' => 'audit', 'email_suffix' => 'example.test', 'plan_id' => 999999];
+        $data = [
+            'email_prefix' => 'audit', 'email_suffix' => 'example.test', 'plan_id' => 999999,
+            'password_mode' => 'random', 'plan_mode' => 'explicit',
+        ];
         $this->postJson($root.'/generate', $data)->assertStatus(400);
         $this->postJson($root.'/generate', $data + ['generate_count' => 2])->assertStatus(400);
         $this->assertSame(1, User::count());

@@ -54,15 +54,17 @@ trait ApiResponse
     }
 
 
-    public function paginate(LengthAwarePaginator $page)
+    public function paginate(LengthAwarePaginator $page, array $extra = [])
     {
-        return response()->json([
+        return response()->json(array_merge([
+            'status' => 'success',
+            'message' => '操作成功',
             'total' => $page->total(),
             'current_page' => $page->currentPage(),
             'per_page' => $page->perPage(),
             'last_page' => $page->lastPage(),
             'data' => $page->items()
-        ]);
+        ], $extra));
     }
 
     /**
