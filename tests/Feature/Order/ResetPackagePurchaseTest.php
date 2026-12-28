@@ -20,7 +20,7 @@ class ResetPackagePurchaseTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->plan = Plan::create([
+        $this->plan = $this->createSalePlan([
             'name' => 'Retired plan', 'group_id' => 1, 'transfer_enable' => 1,
             'prices' => ['monthly' => 10, 'onetime' => 50, 'reset_traffic' => 2.50],
             'show' => false, 'sell' => false, 'renew' => false, 'capacity_limit' => 0,
@@ -116,5 +116,34 @@ class ResetPackagePurchaseTest extends TestCase
         $this->getJson($path)->assertOk()->assertJsonPath('data.month_price', 1000)->assertJsonPath('data.reset_price', null);
         $this->postJson('/api/v1/user/order/save', ['plan_id' => $this->plan->id, 'period' => 'reset_price'])->assertStatus(400);
         $this->postJson('/api/v1/user/order/save', ['plan_id' => $this->plan->id, 'period' => 'month_price'])->assertOk();
+    }
+
+    public function test_reset_preserves_individual_limits(): void
+    {
+        $this->plan->update(['speed_limit' => 10, 'device_limit' => 2]);
+        $this->member->update(['speed_limit' => 50, 'device_limit' => 8]);
+        $trade = $this->postJson('/api/v1/user/order/save', ['plan_id' => $this->plan->id, 'period' => 'reset_price'])->assertOk()->json('data');
+        $this->postJson('/api/v1/user/order/checkout', ['trade_no' => $trade])->assertOk();
+        $this->assertSame(50, $this->member->fresh()->speed_limit);
+        $this->assertSame(8, $this->member->fresh()->device_limit);
+        $this->assertSame(0, $this->member->fresh()->u + $this->member->fresh()->d);
+    }
+
+    public function test_reset_for_previous_plan_is_not_applied_at_checkout_or_paid_open(): void
+    {
+        $trade = $this->postJson('/api/v1/user/order/save', ['plan_id' => $this->plan->id, 'period' => 'reset_price'])->assertOk()->json('data');
+        $order = Order::where('trade_no', $trade)->sole();
+        $newPlan = $this->createSalePlan(['name' => 'new', 'group_id' => 1, 'transfer_enable' => 2, 'prices' => ['monthly' => 20],
+            'reset_traffic_method' => Plan::RESET_TRAFFIC_NEVER]);
+        $this->member->update(['plan_id' => $newPlan->id, 'speed_limit' => 88, 'device_limit' => 9]);
+        $this->postJson('/api/v1/user/order/checkout', ['trade_no' => $trade])->assertStatus(400);
+        $this->assertSame(Order::STATUS_PENDING, $order->fresh()->status);
+        // A late verified payment must not reset the new plan or be marked completed.
+        $order->update(['status' => Order::STATUS_PROCESSING, 'paid_at' => time()]);
+        (new \App\Services\OrderService($order))->open();
+        $this->assertSame(Order::STATUS_PROCESSING, $order->fresh()->status);
+        $this->assertSame(1024, $this->member->fresh()->u + $this->member->fresh()->d);
+        $this->assertSame(88, $this->member->fresh()->speed_limit);
+        $this->assertSame(9, $this->member->fresh()->device_limit);
     }
 }

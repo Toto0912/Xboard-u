@@ -5,6 +5,7 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\OrderAssign;
 use App\Http\Requests\Admin\OrderUpdate;
+use App\Jobs\OrderHandleJob;
 use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
@@ -16,6 +17,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 
@@ -24,13 +26,15 @@ class OrderController extends Controller
 
     public function detail(Request $request)
     {
-        $order = Order::with(['user', 'plan', 'commission_log', 'invite_user'])->find($request->input('id'));
+        $id = $this->positiveIntInput($request->input('id'));
+        $order = $id === null ? null : Order::with(['user', 'plan', 'commission_log', 'invite_user'])->find($id);
         if (!$order)
             return $this->fail([400202, '订单不存在']);
         if ($order->surplus_order_ids) {
             $order['surplus_orders'] = Order::whereIn('id', $order->surplus_order_ids)->get();
         }
         $order['period'] = PlanService::getLegacyPeriod((string) $order->period);
+        $order->makeVisible(['reset_refund_reference', 'reset_refund_operator_id']);
         return $this->success($order);
     }
 
@@ -80,12 +84,36 @@ class OrderController extends Controller
 
         collect($request->input('filter'))->each(function ($filter) use ($builder) {
             $field = $filter['id'] === 'refund_amount' ? 'surplus_credit' : $filter['id'];
-            $value = $filter['value'];
+            $value = $field === 'period' ? $this->normalizePeriodFilter($filter['value']) : $filter['value'];
 
             $builder->where(function ($query) use ($field, $value) {
                 $this->buildFilterQuery($query, $field, $value);
             });
         });
+    }
+
+    private function normalizePeriodFilter(mixed $value): mixed
+    {
+        if (is_array($value)) {
+            return array_map(fn ($item) => $this->normalizePeriodValue($item), $value);
+        }
+        if (!is_string($value)) {
+            return $value;
+        }
+        if (!str_contains($value, ':')) {
+            return $this->normalizePeriodValue($value);
+        }
+        [$operator, $filterValue] = explode(':', $value, 2);
+        $normalized = $this->normalizePeriodValue($filterValue);
+        return $normalized === $filterValue ? $value : $operator . ':' . $normalized;
+    }
+
+    private function normalizePeriodValue(mixed $value): mixed
+    {
+        if (!is_string($value)) {
+            return $value;
+        }
+        return Plan::LEGACY_PERIOD_MAPPING[$value] ?? $value;
     }
 
     private function buildFilterQuery(Builder $query, string $field, mixed $value): void
@@ -165,7 +193,11 @@ class OrderController extends Controller
 
     public function paid(Request $request)
     {
-        $order = Order::where('trade_no', $request->input('trade_no'))
+        $tradeNo = $this->scalarStringInput($request->input('trade_no'));
+        if ($tradeNo === null) {
+            return $this->fail([400202, '订单不存在']);
+        }
+        $order = Order::where('trade_no', $tradeNo)
             ->first();
         if (!$order) {
             return $this->fail([400202, '订单不存在']);
@@ -185,7 +217,11 @@ class OrderController extends Controller
 
     public function cancel(Request $request)
     {
-        $order = Order::where('trade_no', $request->input('trade_no'))
+        $tradeNo = $this->scalarStringInput($request->input('trade_no'));
+        if ($tradeNo === null) {
+            return $this->fail([400202, '订单不存在']);
+        }
+        $order = Order::where('trade_no', $tradeNo)
             ->first();
         if (!$order) {
             return $this->fail([400202, '订单不存在']);
@@ -202,13 +238,20 @@ class OrderController extends Controller
 
     public function update(OrderUpdate $request)
     {
+        $tradeNo = $this->scalarStringInput($request->input('trade_no'));
+        if ($tradeNo === null) {
+            return $this->fail([400202, '订单不存在']);
+        }
+        if ($request->has('status')) {
+            return $this->fail([422, '订单状态不支持直接修改']);
+        }
         $params = $request->only([
             'commission_status'
         ]);
 
         try {
-            return DB::transaction(function () use ($request, $params) {
-                $order = Order::where('trade_no', $request->input('trade_no'))->lockForUpdate()->first();
+            return DB::transaction(function () use ($params, $tradeNo) {
+                $order = Order::where('trade_no', $tradeNo)->lockForUpdate()->first();
                 if (!$order) {
                     return $this->fail([400202, '订单不存在']);
                 }
@@ -255,6 +298,9 @@ class OrderController extends Controller
             $order->plan_id = $plan->id;
             $period = $request->input('period');
             $order->period = PlanService::getPeriodKey((string) $period);
+            if ($order->period === Plan::PERIOD_RESET_TRAFFIC && !PlanService::canPurchaseReset($plan, $user)) {
+                return $this->fail([400, '该用户当前不符合该订阅的流量重置条件']);
+            }
             (new PlanService($plan))->validateSeat($user, $order->period);
             $order->trade_no = Helper::guid();
             $order->total_amount = $request->input('total_amount');
@@ -277,5 +323,67 @@ class OrderController extends Controller
             }
             return $this->success($order->trade_no);
         }, 3);
+    }
+
+    public function retry(Request $request)
+    {
+        $tradeNo = $this->scalarStringInput($request->input('trade_no'));
+        if ($tradeNo === null) {
+            return $this->fail([400202, '订单不存在']);
+        }
+        $order = Order::where('trade_no', $tradeNo)->first();
+        if (!$order) {
+            return $this->fail([400202, '订单不存在']);
+        }
+        if ((int) $order->status !== Order::STATUS_PROCESSING) {
+            return $this->fail([400, '只能对开通中的订单进行操作']);
+        }
+        try {
+            OrderHandleJob::dispatchSync($order->trade_no);
+        } catch (\Throwable $e) {
+            Log::error($e);
+            return $this->fail([500, '开通失败，请稍后重试']);
+        }
+        if ((int) $order->fresh()->status === Order::STATUS_COMPLETED) {
+            return $this->success(true);
+        }
+        if (PlanService::getPeriodKey($order->period) === Plan::PERIOD_RESET_TRAFFIC) {
+            return $this->fail([409, '用户当前订阅已变更或失效，已收款订单保持开通中，请核对订单后处理']);
+        }
+        return $this->fail([409, '当前订阅容量不足，订单保持开通中，将在有席位时自动开通']);
+    }
+
+    public function confirmResetRefund(Request $request)
+    {
+        $input = $request->validate([
+            'trade_no' => 'required|string|max:64',
+            'refund_reference' => 'nullable|string|max:128',
+        ]);
+        $order = Order::query()->useWritePdo()->where('trade_no', $input['trade_no'])->firstOrFail();
+        $reference = trim($input['refund_reference'] ?? '');
+
+        try {
+            (new OrderService($order))->confirmResetRefund((int) $request->user()->id, $reference === '' ? null : $reference);
+        } catch (UniqueConstraintViolationException) {
+            return $this->fail([409, '该退款凭证已关联其他订单']);
+        }
+
+        return $this->success(true);
+    }
+
+    private function positiveIntInput(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+        if (is_string($value) && ctype_digit($value) && (int) $value > 0) {
+            return (int) $value;
+        }
+        return null;
+    }
+
+    private function scalarStringInput(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }

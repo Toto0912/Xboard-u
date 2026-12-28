@@ -4,10 +4,14 @@ namespace App\Http\Controllers\V2\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PlanSave;
+use App\Models\Coupon;
+use App\Models\GiftCardTemplate;
 use App\Models\Order;
 use App\Models\Plan;
 use App\Models\User;
 use App\Services\NodeSyncService;
+use App\Services\PlanReferenceService;
+use App\Services\PlanService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -46,6 +50,10 @@ class PlanController extends Controller
                         return $this->fail([400202, '该订阅不存在']);
                     }
                     $plan->fill($params);
+                    if ($plan->sell && $plan->isDirty(['group_id', 'prices'])
+                        && ($error = PlanService::saleConfigurationError($plan, true))) {
+                        return $this->fail([422, $error]);
+                    }
                     if ($request->boolean('force_update')) {
                         $this->updatePlanUsers($plan);
                     }
@@ -88,19 +96,56 @@ class PlanController extends Controller
 
     public function drop(Request $request)
     {
-        if (Order::where('plan_id', $request->input('id'))->first()) {
-            return $this->fail([400201, '该订阅下存在订单无法删除']);
+        $id = $request->validate(['id' => 'required|integer|min:1'])['id'];
+
+        return DB::transaction(function () use ($id) {
+            // SQLite ignores row locks; acquire its writer lock before reading references.
+            if (DB::connection()->getDriverName() === 'sqlite') {
+                DB::table('v2_plan')->where('id', $id)->update(['id' => DB::raw('id')]);
+            }
+            $plan = Plan::lockForUpdate()->find($id);
+            if (!$plan) {
+                return $this->fail([400202, '该订阅不存在']);
+            }
+            if (Order::where('plan_id', $id)->exists()) {
+                return $this->fail([400201, '该订阅下存在订单无法删除']);
+            }
+            if (User::where('plan_id', $id)->exists()) {
+                return $this->fail([400201, '该订阅下存在用户无法删除']);
+            }
+            $trial = \App\Models\Setting::query()->useWritePdo()->where('name', 'try_out_plan_id')->first();
+            if ((int) ($trial?->value ?? config('v2board.try_out_plan_id', 0)) === (int) $id) {
+                return $this->fail([400201, '该订阅正在作为试用套餐使用，无法删除']);
+            }
+            if ($this->isReferencedByCouponOrGiftCard($id)) {
+                return $this->fail([400201, '该订阅仍被优惠券或礼品卡引用，无法删除']);
+            }
+            return $this->success($plan->delete());
+        }, 3);
+    }
+
+    private function isReferencedByCouponOrGiftCard($planId): bool
+    {
+        $planId = (int) $planId;
+        foreach (Coupon::whereNotNull('limit_plan_ids')->get(['id', 'limit_plan_ids']) as $coupon) {
+            $limitPlanIds = is_array($coupon->limit_plan_ids) ? $coupon->limit_plan_ids : [];
+            foreach ($limitPlanIds as $limitPlanId) {
+                if (is_numeric($limitPlanId) && (int) $limitPlanId === $planId) {
+                    return true;
+                }
+            }
         }
-        if (User::where('plan_id', $request->input('id'))->first()) {
-            return $this->fail([400201, '该订阅下存在用户无法删除']);
+        foreach (GiftCardTemplate::all(['id', 'rewards', 'conditions']) as $template) {
+            if (in_array($planId, $this->giftCardPlanIds($template), true)) {
+                return true;
+            }
         }
-        
-        $plan = Plan::find($request->input('id'));
-        if (!$plan) {
-            return $this->fail([400202, '该订阅不存在']);
-        }
-        
-        return $this->success($plan->delete());
+        return false;
+    }
+
+    private function giftCardPlanIds(GiftCardTemplate $template): array
+    {
+        return PlanReferenceService::giftIds($template->rewards ?? [], $template->conditions ?? []);
     }
 
     public function update(Request $request)
@@ -111,31 +156,50 @@ class PlanController extends Controller
             'sell'
         ]);
 
-        $plan = Plan::find($request->input('id'));
-        if (!$plan) {
-            return $this->fail([400202, '该订阅不存在']);
+        $id = $request->validate(['id' => 'required|integer|min:1'])['id'];
+        foreach ($updateData as $field => $value) {
+            $parsed = is_array($value) ? null : filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($parsed === null) {
+                return $this->fail([422, '参数错误']);
+            }
+            $updateData[$field] = $parsed;
         }
 
         try {
-            $plan->update($updateData);
+            return DB::transaction(function () use ($id, $updateData) {
+                if (DB::connection()->getDriverName() === 'sqlite') {
+                    DB::table('v2_plan')->where('id', $id)->update(['id' => DB::raw('id')]);
+                }
+                $plan = Plan::lockForUpdate()->find($id);
+                if (!$plan) {
+                    return $this->fail([400202, '该订阅不存在']);
+                }
+                $plan->fill($updateData);
+                if ($plan->sell && (($updateData['sell'] ?? false) || ($updateData['show'] ?? false))
+                    && ($error = PlanService::saleConfigurationError($plan, true))) {
+                    return $this->fail([422, $error]);
+                }
+                $plan->save();
+                return $this->success(true);
+            }, 3);
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '保存失败']);
         }
-
-        return $this->success(true);
     }
 
     public function sort(Request $request)
     {
         $params = $request->validate([
-            'ids' => 'required|array'
+            'ids' => 'required|array|list',
+            'ids.*' => 'integer|min:1|distinct'
         ]);
 
         try {
             DB::beginTransaction();
             foreach ($params['ids'] as $k => $v) {
-                if (!Plan::find($v)->update(['sort' => $k + 1])) {
+                $plan = Plan::find($v);
+                if (!$plan || !$plan->update(['sort' => $k + 1])) {
                     throw new \Exception();
                 }
             }

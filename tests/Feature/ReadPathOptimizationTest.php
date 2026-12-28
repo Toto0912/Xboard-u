@@ -43,7 +43,8 @@ class ReadPathOptimizationTest extends TestCase
             DB::disableQueryLog();
             DB::flushQueryLog();
         }
-        $this->assertSame(3, DB::table('v2_user')->where('plan_id', $plan->id)->whereNotNull('next_reset_at')->count());
+        $this->assertSame(4, DB::table('v2_user')->where('plan_id', $plan->id)->whereNotNull('next_reset_at')->count());
+        $this->assertSame(1, DB::table('v2_user')->where('plan_id', $plan->id)->where('banned', true)->whereNotNull('next_reset_at')->count());
         $this->assertTrue(Schema::hasIndex('v2_order', ['user_id', 'created_at']));
     }
 

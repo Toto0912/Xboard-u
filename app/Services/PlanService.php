@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Plan;
 use App\Models\Order;
 use App\Models\User;
+use App\Models\ServerGroup;
 use App\Exceptions\ApiException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,8 +32,11 @@ class PlanService
     {
         $plans = Plan::where('show', true)
             ->where('sell', true)
+            ->where('group_id', '>', 0)
+            ->whereHas('group')
             ->orderBy('sort')
-            ->get();
+            ->get()
+            ->filter(fn (Plan $plan) => self::hasRegularSalePrice($plan));
         $limitedIds = $plans->where('capacity_limit', '>', 0)->modelKeys();
         $counts = [];
         if ($limitedIds !== []) {
@@ -74,8 +78,14 @@ class PlanService
      */
     public function isPlanAvailableForUser(Plan $plan, User $user): bool
     {
+        if (self::saleConfigurationError($plan) !== null) {
+            return false;
+        }
         $renewal = (int) $user->plan_id === $plan->id;
         if ($renewal ? !$plan->renew : (!$plan->show || !$plan->sell)) {
+            return false;
+        }
+        if (!$plan->show && $plan->renew && !app(UserService::class)->isAvailable($user)) {
             return false;
         }
 
@@ -113,6 +123,40 @@ class PlanService
         return $remaining;
     }
 
+    /** Reset-only plans and disabled periods do not constitute a normal product. */
+    public static function hasRegularSalePrice(Plan $plan): bool
+    {
+        foreach (self::getNewPeriods() as $period) {
+            if ($period !== Plan::PERIOD_RESET_TRAFFIC && Plan::isSalePrice($period, $plan->prices[$period] ?? null)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static function hasValidGroup(Plan $plan, bool $lock = false): bool
+    {
+        if ((int) $plan->group_id <= 0) {
+            return false;
+        }
+        $query = ServerGroup::query()->useWritePdo();
+        if ($lock) {
+            $query->sharedLock();
+        }
+        return $query->find($plan->group_id, ['id']) !== null;
+    }
+
+    public static function saleConfigurationError(Plan $plan, bool $lock = false): ?string
+    {
+        if (!self::hasRegularSalePrice($plan)) {
+            return __('No purchasable subscription period is configured');
+        }
+        if (!self::hasValidGroup($plan, $lock)) {
+            return __('Subscription plan has no valid server group');
+        }
+        return null;
+    }
+
     public function validatePurchase(User $user, string $period): void
     {
         if (!$this->plan) {
@@ -123,13 +167,17 @@ class PlanService
         $periodKey = self::getPeriodKey($period);
         $price = $this->plan->prices[$periodKey] ?? null;
 
-        if (!Plan::isSalePrice($periodKey, $price)) {
+        if (!in_array($periodKey, self::getNewPeriods(), true) || !Plan::isSalePrice($periodKey, $price)) {
             throw new ApiException(__('This payment period cannot be purchased, please choose another period'));
         }
 
         if ($periodKey === Plan::PERIOD_RESET_TRAFFIC) {
             $this->validateResetTrafficPurchase($user);
             return;
+        }
+
+        if ($error = self::saleConfigurationError($this->plan, DB::transactionLevel() > 0)) {
+            throw new ApiException($error);
         }
 
         $this->validateSeat($user, $periodKey);
@@ -239,11 +287,28 @@ class PlanService
     public static function validateCheckoutCapacity(Order $order): void
     {
         $plan = Plan::sharedLock()->findOrFail($order->plan_id);
-        if ($plan->capacity_limit === null || self::getPeriodKey($order->period) === Plan::PERIOD_RESET_TRAFFIC) {
+        if (self::getPeriodKey($order->period) === Plan::PERIOD_RESET_TRAFFIC) {
+            $user = User::sharedLock()->findOrFail($order->user_id);
+            if (!self::canApplyPurchasedReset($plan, $user)) {
+                throw new ApiException(__('Subscription has expired or no active subscription, unable to purchase Data Reset Package'));
+            }
+            return;
+        }
+        if (!self::hasValidGroup($plan, true)) {
+            throw new ApiException(__('Subscription plan has no valid server group'));
+        }
+        if ($plan->capacity_limit === null) {
             return;
         }
         $user = User::sharedLock()->findOrFail($order->user_id);
         (new self($plan))->validateSeat($user, $order->period, $order);
+    }
+
+    // A quoted reset retains its price even if the sale price has since changed.
+    public static function canApplyPurchasedReset(Plan $plan, User $user): bool
+    {
+        return (int) $user->plan_id === (int) $plan->id
+            && app(UserService::class)->isAvailable($user);
     }
 
     public function validateSeat(User $user, string $period, ?Order $order = null): void

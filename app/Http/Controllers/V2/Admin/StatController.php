@@ -64,6 +64,14 @@ class StatController extends Controller
         ];
     }
 
+    private function paidIncome(int $start, int $end): int
+    {
+        return (int) Order::where('paid_at', '>=', $start)
+            ->where('paid_at', '<', $end)
+            ->whereNotIn('status', [Order::STATUS_PENDING, Order::STATUS_CANCELLED])
+            ->sum('total_amount');
+    }
+
     private function withdrawalTotals(int $monthStart, int $previousMonthStart, int $now): array
     {
         $paid = Withdrawal::where('status', Withdrawal::STATUS_PAID);
@@ -77,14 +85,15 @@ class StatController extends Controller
 
     public function getOverride(Request $request)
     {
-        $summary = $this->overview(strtotime('today'), strtotime(date('Y-m-1')));
-        $withdrawal = $this->withdrawalTotals(strtotime(date('Y-m-1')), strtotime('-1 month', strtotime(date('Y-m-1'))), time());
+        $today = strtotime('today');
+        $month = strtotime(date('Y-m-01'));
+        $lastMonth = strtotime('-1 month', $month);
+        $now = time();
+        $summary = $this->overview($today, $month);
+        $withdrawal = $this->withdrawalTotals($month, $lastMonth, $now);
         return [
             'data' => [
-                'month_income' => Order::where('created_at', '>=', strtotime(date('Y-m-1')))
-                    ->where('created_at', '<', time())
-                    ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
+                'month_income' => $this->paidIncome($month, $now),
                 'month_register_total' => User::where('created_at', '>=', strtotime(date('Y-m-1')))
                     ->where('created_at', '<', time())
                     ->count(),
@@ -95,14 +104,8 @@ class StatController extends Controller
                     ->whereNotIn('status', [0, 2])
                     ->where('commission_balance', '>', 0)
                     ->count(),
-                'day_income' => Order::where('created_at', '>=', strtotime(date('Y-m-d')))
-                    ->where('created_at', '<', time())
-                    ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
-                'last_month_income' => Order::where('created_at', '>=', strtotime('-1 month', strtotime(date('Y-m-1'))))
-                    ->where('created_at', '<', strtotime(date('Y-m-1')))
-                    ->whereNotIn('status', [0, 2])
-                    ->sum('total_amount'),
+                'day_income' => $this->paidIncome($today, $now),
+                'last_month_income' => $this->paidIncome($lastMonth, $month),
                 'commission_month_payout' => CommissionLog::where('created_at', '>=', strtotime(date('Y-m-1')))
                     ->where('created_at', '<', time())
                     ->sum('get_amount'),
@@ -198,8 +201,8 @@ class StatController extends Controller
             'paid_count' => 0,
             'commission_total' => 0,
             'commission_count' => 0,
-            'start_date' => $request->input('start_date', date('Y-m-d', $statistics->last()?->record_at)),
-            'end_date' => $request->input('end_date', date('Y-m-d', $statistics->first()?->record_at)),
+            'start_date' => $request->input('start_date', $statistics->isEmpty() ? null : date('Y-m-d', $statistics->last()->record_at)),
+            'end_date' => $request->input('end_date', $statistics->isEmpty() ? null : date('Y-m-d', $statistics->first()->record_at)),
             'avg_paid_amount' => 0,
             'avg_commission_amount' => 0
         ];
@@ -299,6 +302,7 @@ class StatController extends Controller
         $pageSize = $request->input('pageSize', 10);
         $records = StatUser::orderBy('record_at', 'DESC')
             ->where('user_id', $request->input('user_id'))
+            ->where('record_type', 'd')
             ->paginate($pageSize);
 
         $data = $records->items();
@@ -338,29 +342,12 @@ class StatController extends Controller
 
         $summary = $this->overview($todayStart, $currentMonthStart);
 
-        // Today's income
-        $todayIncome = Order::where('created_at', '>=', $todayStart)
-            ->where('created_at', '<', time())
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-
-        // Yesterday's income for day growth calculation
-        $yesterdayIncome = Order::where('created_at', '>=', $yesterdayStart)
-            ->where('created_at', '<', $todayStart)
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-
-        // Current month income
-        $currentMonthIncome = Order::where('created_at', '>=', $currentMonthStart)
-            ->where('created_at', '<', time())
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
-
-        // Last month income
-        $lastMonthIncome = Order::where('created_at', '>=', $lastMonthStart)
-            ->where('created_at', '<', $currentMonthStart)
-            ->whereNotIn('status', [0, 2])
-            ->sum('total_amount');
+        // Use the same recognition date and statuses as the daily order report.
+        $now = time();
+        $todayIncome = $this->paidIncome($todayStart, $now);
+        $yesterdayIncome = $this->paidIncome($yesterdayStart, $todayStart);
+        $currentMonthIncome = $this->paidIncome($currentMonthStart, $now);
+        $lastMonthIncome = $this->paidIncome($lastMonthStart, $currentMonthStart);
 
         // Last month commission payout
         $lastMonthCommissionPayout = CommissionLog::where('created_at', '>=', $lastMonthStart)
@@ -483,6 +470,7 @@ class StatController extends Controller
         if ($type === 'node') {
             // Get node traffic data
             $currentData = StatServer::selectRaw('server_id as id, SUM(u + d) as value')
+                ->where('record_type', 'd')
                 ->where('record_at', '>=', $startDate)
                 ->where('record_at', '<=', $endDate)
                 ->groupBy('server_id')
@@ -492,6 +480,7 @@ class StatController extends Controller
 
             // Get previous period data for comparison
             $previousData = StatServer::selectRaw('server_id as id, SUM(u + d) as value')
+                ->where('record_type', 'd')
                 ->where('record_at', '>=', $previousStartDate)
                 ->where('record_at', '<', $previousEndDate)
                 ->whereIn('server_id', $currentData->pluck('id'))
@@ -502,6 +491,7 @@ class StatController extends Controller
         } else {
             // Get user traffic data
             $currentData = StatUser::selectRaw('user_id as id, SUM(u + d) as value')
+                ->where('record_type', 'd')
                 ->where('record_at', '>=', $startDate)
                 ->where('record_at', '<=', $endDate)
                 ->groupBy('user_id')
@@ -511,6 +501,7 @@ class StatController extends Controller
 
             // Get previous period data for comparison
             $previousData = StatUser::selectRaw('user_id as id, SUM(u + d) as value')
+                ->where('record_type', 'd')
                 ->where('record_at', '>=', $previousStartDate)
                 ->where('record_at', '<', $previousEndDate)
                 ->whereIn('user_id', $currentData->pluck('id'))

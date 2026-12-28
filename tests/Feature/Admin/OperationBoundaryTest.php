@@ -138,6 +138,11 @@ class OperationBoundaryTest extends TestCase
         $expected = array_map(fn ($name)=>$users[$name]->email,$names);
         if ($scope === 'all') $expected[] = $this->admin->email;
         $this->assertEqualsCanonicalizing($expected,$queued);
+        if ($scope === 'all') {
+            $this->postJson($this->root.'/user/ban', $payload)->assertStatus(409);
+            $this->assertFalse((bool) $this->admin->fresh()->banned);
+            $payload = ['scope' => 'filtered', 'filter' => [['id' => 'is_admin', 'value' => 'eq:0']]];
+        }
         $this->postJson($this->root.'/user/ban', $payload)->assertOk();
         foreach ($users as $name=>$target) {
             $banned = in_array($name,$names,true);
@@ -258,7 +263,7 @@ class OperationBoundaryTest extends TestCase
         $armed = true;
         \Illuminate\Support\Facades\DB::listen(function ($query) use (&$armed, &$late, $make) {
             $sql = str_replace(['"', chr(96)], '', strtolower($query->sql));
-            if ($armed && str_contains($sql, 'select id, group_id from v2_user')) {
+            if ($armed && str_contains($sql, 'select id, group_id, banned from v2_user')) {
                 $armed = false;
                 $late = $make('late');
                 $late->createToken('after-selection');

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\V1\Guest;
 
 use App\Http\Controllers\Controller;
+use App\Exceptions\ApiException;
 use App\Models\Order;
 use App\Models\OrderPaymentAttempt;
 use App\Models\OrderPaymentReceipt;
@@ -17,8 +18,8 @@ class PaymentController extends Controller
 {
     public function notify($method, $uuid, Request $request)
     {
-        HookManager::call('payment.notify.before', [$method, $uuid, $request]);
         try {
+            HookManager::call('payment.notify.before', [$method, $uuid, $request]);
             $paymentService = new PaymentService($method, null, $uuid);
             $verify = $paymentService->notify($request->input());
             if (!$verify) {
@@ -53,7 +54,14 @@ class PaymentController extends Controller
                 return $this->fail([400, 'handle error']);
             }
             return (isset($verify['custom_result']) ? $verify['custom_result'] : 'success');
-        } catch (\Exception $e) {
+        } catch (ApiException $e) {
+            Log::warning('Payment notification rejected', [
+                'method' => $method,
+                'uuid' => $uuid,
+                'reason' => $e->getMessage(),
+            ]);
+            return $this->fail([500, 'fail']);
+        } catch (\Throwable $e) {
             Log::error($e);
             return $this->fail([500, 'fail']);
         }

@@ -1,4 +1,6 @@
 {
+    "No purchasable subscription period is configured": "No purchasable subscription period is configured",
+    "Subscription plan has no valid server group": "Subscription plan has no valid server group",
     "Article does not exist": "Article does not exist",
     "Cancel failed": "Cancel failed",
     "Close failed": "Close failed",

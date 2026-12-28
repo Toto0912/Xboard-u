@@ -22,8 +22,8 @@ class OrderTrafficResetTest extends TestCase
             'plan_change_enable' => 1, 'surplus_enable' => 0]);
         $fields = ['prices' => ['monthly' => 10, 'onetime' => 10], 'name' => 'Fixture',
             'show' => true, 'sell' => true, 'renew' => true, 'capacity_limit' => null];
-        $old = Plan::create($fields + ['group_id' => 1, 'transfer_enable' => 100]);
-        $target = $switch ? Plan::create($fields + ['group_id' => 2, 'transfer_enable' => 50]) : $old;
+        $old = $this->createSalePlan($fields + ['group_id' => 1, 'transfer_enable' => 100]);
+        $target = $switch ? $this->createSalePlan($fields + ['group_id' => 2, 'transfer_enable' => 50]) : $old;
         $user = User::create(['email' => 'reset@example.test', 'password' => 'fixture',
             'uuid' => '00000000-0000-4000-8000-000000000001', 'token' => str_repeat('a', 32),
             'plan_id' => $old->id, 'group_id' => $old->group_id, 'expired_at' => $oneTime ? null : time() + 86400,

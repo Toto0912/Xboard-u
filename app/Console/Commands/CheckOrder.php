@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Jobs\OrderHandleJob;
+use App\Services\OrderService;
 use Illuminate\Console\Command;
 use App\Models\Order;
 
@@ -30,13 +31,14 @@ class CheckOrder extends Command
     public function handle()
     {
         $expireBefore = time() - 3600 * 2;
-        Order::where(function ($query) use ($expireBefore) {
-            $query->where('status', Order::STATUS_PROCESSING)
-                ->orWhere(function ($q) use ($expireBefore) {
-                    $q->where('status', Order::STATUS_PENDING)
-                        ->where('created_at', '<=', $expireBefore);
-                });
-        })
+        Order::where('status', Order::STATUS_PENDING)
+            ->where('created_at', '<=', $expireBefore)
+            ->lazyById(200)
+            ->each(function ($order) {
+                (new OrderService($order))->cancel();
+            });
+        Order::where('status', Order::STATUS_PROCESSING)
+            ->whereNull('reset_conflict_at')
             ->lazyById(200)
             ->each(function ($order) {
                 OrderHandleJob::dispatch($order->trade_no);

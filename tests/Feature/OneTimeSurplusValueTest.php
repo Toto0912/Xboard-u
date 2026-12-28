@@ -21,7 +21,7 @@ class OneTimeSurplusValueTest extends TestCase
 
     private function plan(int $price, int $quota = 20, string $period = Plan::PERIOD_ONETIME): Plan
     {
-        return Plan::create(['name' => 'Test package', 'group_id' => 1, 'transfer_enable' => $quota,
+        return $this->createSalePlan(['name' => 'Test package', 'group_id' => 1, 'transfer_enable' => $quota,
             'prices' => [$period => $price], 'show' => true, 'sell' => true, 'renew' => true,
             'capacity_limit' => null]);
     }

@@ -99,6 +99,7 @@ class SystemController extends Controller
 
     public function getAuditLog(Request $request)
     {
+        $request->validate(['target_user_id' => 'sometimes|integer|min:1']);
         $current = max(1, (int) $request->input('current', 1));
         $pageSize = max(10, (int) $request->input('page_size', 10));
 
@@ -106,6 +107,7 @@ class SystemController extends Controller
             ->orderBy('id', 'DESC')
             ->when($request->input('action'), fn($q, $v) => $q->where('action', $v))
             ->when($request->input('admin_id'), fn($q, $v) => $q->where('admin_id', $v))
+            ->when($request->input('target_user_id'), fn($q, $v) => $q->where('target_user_id', $v))
             ->when($request->input('keyword'), function ($q, $keyword) {
                 $q->where(function ($q) use ($keyword) {
                     $q->where('uri', 'like', '%' . $keyword . '%')

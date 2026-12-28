@@ -14,7 +14,8 @@ final class TrafficBatchOutbox
     public static function dispatchDue(?int $receiptId = null, ?string $kind = null, int $limit = 1000): int
     {
         $now = time();
-        $due = DB::table('v2_traffic_batch_tasks')->useWritePdo()->where('available_at', '<=', $now);
+        $due = DB::table('v2_traffic_batch_tasks')->useWritePdo()
+            ->whereNull('failed_at')->where('available_at', '<=', $now);
         if ($receiptId !== null) {
             $due->where('receipt_id', $receiptId);
         }

@@ -21,7 +21,9 @@ class UserGenerate extends FormRequest
             'plan_id' => 'nullable|integer',
             'email_prefix' => 'required_without:generate_count|nullable|string',
             'email_suffix' => 'required|string',
-            'password' => 'nullable'
+            'password' => 'nullable|string',
+            'password_mode' => 'sometimes|required|in:random,specified',
+            'plan_mode' => 'sometimes|required|in:none,trial,explicit'
         ];
     }
 
@@ -32,6 +34,17 @@ class UserGenerate extends FormRequest
                 return;
             }
 
+            $passwordMode = $this->input('password_mode');
+            if (($passwordMode === 'random' && $this->filled('password')) || ($passwordMode === 'specified' && !$this->filled('password'))) {
+                $validator->errors()->add('password', '密码与生成模式不一致');
+            }
+            $planMode = $this->input('plan_mode');
+            $planId = $this->input('plan_id');
+            if (($planMode === 'explicit' && (int) $planId <= 0)
+                || (in_array($planMode, ['none','trial'], true) && (int) $planId !== 0)
+                || (in_array($planMode, ['none','trial'], true) && $this->filled('expired_at'))) {
+                $validator->errors()->add('plan_id', '套餐参数与创建模式不一致');
+            }
             $prefix = $this->input('email_prefix');
             $count = (int) $this->input('generate_count', 0);
             $prefix = $this->filled('email_prefix')

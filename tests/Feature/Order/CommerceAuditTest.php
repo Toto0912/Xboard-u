@@ -38,7 +38,7 @@ class CommerceAuditTest extends TestCase
 
     private function plan(array $values = []): Plan
     {
-        return Plan::create($values + ['name' => 'audit', 'group_id' => 1, 'transfer_enable' => 10,
+        return $this->createSalePlan($values + ['name' => 'audit', 'group_id' => 1, 'transfer_enable' => 10,
             'prices' => ['monthly' => 1.05], 'renew' => true, 'show' => true, 'sell' => true]);
     }
 
@@ -273,15 +273,16 @@ class CommerceAuditTest extends TestCase
     public function test_coupon_csv_contains_saved_codes_and_missing_update_releases_transaction(): void
     {
         $url = $this->admin().'/coupon';
+        $plan = $this->plan();
         $params = ['generate_count' => 55, 'name' => 'sale,"special"', 'type' => 1, 'value' => 150,
-            'started_at' => time()-30, 'ended_at' => time()+86400, 'limit_plan_ids' => [3], 'limit_period' => ['monthly']];
+            'started_at' => time()-30, 'ended_at' => time()+86400, 'limit_plan_ids' => [$plan->id], 'limit_period' => ['monthly']];
         $res = $this->postJson($url.'/generate', $params)->assertOk();
         $body = $res->streamedContent();
         $rows = array_map(fn ($row) => str_getcsv($row, ',', '"', ''), explode("\r\n", trim($body)));
         $this->assertCount(56, $rows);
         $this->assertSame($params['name'], $rows[1][0]);
         $this->assertSame(55, Coupon::whereIn('code', array_column(array_slice($rows, 1), 7))->count());
-        $this->assertSame([3], Coupon::first()->limit_plan_ids);
+        $this->assertSame([$plan->id], Coupon::first()->limit_plan_ids);
         $level = DB::transactionLevel();
         $this->postJson($url.'/update', ['id' => 99999, 'show' => 0])->assertStatus(400);
         $this->assertSame($level, DB::transactionLevel());

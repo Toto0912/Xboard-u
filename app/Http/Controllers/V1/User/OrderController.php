@@ -20,13 +20,14 @@ use App\Services\PlanService;
 use App\Services\UserService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class OrderController extends Controller
 {
     public function fetch(Request $request)
     {
         $request->validate([
-            'status' => 'nullable|integer|in:0,1,2,3',
+            'status' => 'nullable|integer|in:0,1,2,3,4',
         ]);
         $orders = Order::with('plan')
             ->where('user_id', $request->user()->id)
@@ -65,7 +66,8 @@ class OrderController extends Controller
     {
         $request->validate([
             'plan_id' => 'required|exists:App\Models\Plan,id',
-            'period' => 'required|string'
+            'period' => 'required|string',
+            'coupon_code' => 'nullable|string'
         ]);
 
         $user = User::findOrFail($request->user()->id);
@@ -116,6 +118,10 @@ class OrderController extends Controller
 
     public function checkout(Request $request)
     {
+        $request->validate([
+            'trade_no' => 'required|string',
+            'method' => 'nullable|integer'
+        ]);
         $tradeNo = $request->input('trade_no');
         $method = $request->input('method');
         [$order, $paymentService, $attempt] = DB::transaction(function () use ($tradeNo, $method, $request) {
@@ -136,7 +142,8 @@ class OrderController extends Controller
                 (new OrderService($order))->confirmZeroPayment();
                 return [$order, null, null];
             }
-            $payment = Payment::query()->useWritePdo()->find($method);
+            (new OrderService($order))->validateUpgradeCredit();
+            $payment = Payment::query()->useWritePdo()->sharedLock()->find($method);
             if (!$payment || !$payment->enable) {
                 throw new ApiException(__('Payment method is not available'));
             }
@@ -149,7 +156,11 @@ class OrderController extends Controller
         }, 3);
 
         if ($attempt === null) {
-            OrderHandleJob::dispatchSync($order->trade_no);
+            try {
+                OrderHandleJob::dispatchSync($order->trade_no);
+            } catch (\Throwable $e) {
+                Log::error($e);
+            }
             return response([
                 'type' => -1,
                 'data' => true
@@ -172,6 +183,9 @@ class OrderController extends Controller
     public function check(Request $request)
     {
         $tradeNo = $request->input('trade_no');
+        if (!is_string($tradeNo) || $tradeNo === '') {
+            return $this->fail([400, __('Order does not exist')]);
+        }
         $order = Order::where('trade_no', $tradeNo)
             ->where('user_id', $request->user()->id)
             ->first();
@@ -201,10 +215,11 @@ class OrderController extends Controller
 
     public function cancel(Request $request)
     {
-        if (empty($request->input('trade_no'))) {
+        $tradeNo = $request->input('trade_no');
+        if (!is_string($tradeNo) || $tradeNo === '') {
             return $this->fail([422, __('Invalid parameter')]);
         }
-        $order = Order::where('trade_no', $request->input('trade_no'))
+        $order = Order::where('trade_no', $tradeNo)
             ->where('user_id', $request->user()->id)
             ->first();
         if (!$order) {

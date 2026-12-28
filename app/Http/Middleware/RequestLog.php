@@ -13,24 +13,46 @@ class RequestLog
             return $next($request);
         }
 
-        $response = $next($request);
-
+        $admin = $request->user();
+        if (!$admin || !$admin->is_admin) return $next($request);
+        $actorId = $admin->getAuthIdentifier();
+        if ($actorId === null) {
+            // A plugin or synthetic principal may not have a persisted user ID.
+            // Audit failure must not replace the actual response or exception.
+            \Log::warning('Audit log skipped: administrator has no persisted identifier');
+            return $next($request);
+        }
+        $actorId = (int) $actorId;
+        $action = $this->resolveAction($request->path());
         try {
-            $admin = $request->user();
-            if (!$admin || !$admin->is_admin) {
-                return $response;
-            }
+            $response = $next($request);
+        } catch (\Throwable $e) {
+            $this->record($request, $actorId, $action, 'failed');
+            throw $e;
+        }
+        $this->record($request, $actorId, $action, $response->getStatusCode() < 400 ? 'success' : 'failed');
+        return $response;
+    }
 
-            $action = $this->resolveAction($request->path());
-            // Configuration and plugin payloads may contain arbitrary nested credentials.
+    private function record($request, int $actorId, string $action, string $outcome): void
+    {
+        try {
             $data = ['fields' => array_keys($request->all())];
             $id = $request->input('id');
             if (is_int($id) || (is_string($id) && ctype_digit($id))) {
                 $data['id'] = (int) $id;
             }
-
-            AdminAuditLog::insert([
-                'admin_id' => $admin->id,
+            $lifecycle = in_array($action, ['user.update','user.ban','user.unban','user.resetSecret','user.destroy','user.generate'], true);
+            $targets = $lifecycle && $outcome === 'success' ? $request->attributes->get('lifecycle_audit_targets', []) : [];
+            if ($lifecycle && $outcome === 'success' && $request->attributes->has('lifecycle_audit_changes')) {
+                $data['changed_fields'] = $request->attributes->get('lifecycle_audit_changes');
+            }
+            if ($lifecycle && $outcome === 'success' && $request->attributes->has('lifecycle_audit_counts')) {
+                $data['counts'] = $request->attributes->get('lifecycle_audit_counts');
+            }
+            $operation = (string) \Illuminate\Support\Str::uuid();
+            $base = [
+                'admin_id' => $actorId,
                 'action' => $action,
                 'method' => $request->method(),
                 'uri' => $request->getPathInfo(),
@@ -38,12 +60,20 @@ class RequestLog
                 'ip' => $request->getClientIp(),
                 'created_at' => time(),
                 'updated_at' => time(),
-            ]);
+                'operation_id' => $operation,
+                'outcome' => $outcome,
+            ];
+            // Only committed target IDs, never the raw password, email, token or subscription URL.
+            if ($targets === []) {
+                AdminAuditLog::insert($base + ['target_user_id' => $lifecycle ? ($data['id'] ?? null) : null]);
+            } else {
+                foreach (array_chunk(array_values(array_unique($targets)), 500) as $chunk) {
+                    AdminAuditLog::insert(array_map(fn ($target) => $base + ['target_user_id' => (int) $target], $chunk));
+                }
+            }
         } catch (\Throwable $e) {
             \Log::warning('Audit log write failed', ['exception' => $e::class]);
         }
-
-        return $response;
     }
 
     private function resolveAction(string $path): string

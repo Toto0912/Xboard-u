@@ -26,7 +26,7 @@ class GiftCardService
         $this->code = GiftCardCode::where('code', $code)->first()
             ?? throw new ApiException('兑换码不存在');
 
-        $this->template = $this->code->template;
+        $this->template = $this->code->template ?? throw new ApiException('该礼品卡类型不存在');
     }
 
     /**
@@ -161,7 +161,9 @@ class GiftCardService
             $actualRewards = $this->applicableRewards($actualRewards, $grantPlan);
             if ($this->template->type === GiftCardTemplate::TYPE_MYSTERY) {
                 unset($actualRewards['random_rewards']);
-                $this->code->setActualRewards($actualRewards);
+                if (!$this->code->setActualRewards($actualRewards)) {
+                    throw new ApiException('无法记录盲盒奖励');
+                }
             }
 
             $this->giveRewards($actualRewards, $grantPlan);
@@ -171,9 +173,11 @@ class GiftCardService
                 $inviteRewards = $this->giveInviteRewards($actualRewards);
             }
 
-            $this->code->markAsUsed($this->user);
+            if (!$this->code->markAsUsed($this->user)) {
+                throw new ApiException('无法记录兑换码使用状态');
+            }
 
-            GiftCardUsage::createRecord(
+            $usage = GiftCardUsage::createRecord(
                 $this->code,
                 $this->user,
                 $actualRewards,
@@ -182,6 +186,9 @@ class GiftCardService
                     'multiplier' => $this->calculateMultiplier(),
                 ])
             );
+            if (!$usage->exists) {
+                throw new ApiException('无法记录礼品卡兑换流水');
+            }
 
             return [
                 'rewards' => $actualRewards,
@@ -229,11 +236,23 @@ class GiftCardService
     private function addQuotaRewards(array $rewards): void
     {
         if (($rewards['transfer_enable'] ?? 0) > 0) {
-            $this->user->transfer_enable += $rewards['transfer_enable'];
+            $this->addTrafficQuota($this->user, $rewards['transfer_enable']);
         }
         if (($rewards['device_limit'] ?? 0) > 0) {
-            $this->user->device_limit += $rewards['device_limit'];
+            $newLimit = (int) $this->user->device_limit + $rewards['device_limit'];
+            if ($newLimit > 2147483647) {
+                throw new ApiException('设备数超出允许上限');
+            }
+            $this->user->device_limit = $newLimit;
         }
+    }
+
+    private function addTrafficQuota(User $user, int $amount): void
+    {
+        if ((int) $user->transfer_enable > PHP_INT_MAX - $amount) {
+            throw new ApiException('流量额度超出允许上限');
+        }
+        $user->transfer_enable = (int) $user->transfer_enable + $amount;
     }
 
     /**
@@ -270,8 +289,10 @@ class GiftCardService
         if (isset($rewards['transfer_enable']) && $rewards['transfer_enable'] > 0) {
             $inviteTransfer = intval($rewards['transfer_enable'] * $rate);
             if ($inviteTransfer > 0) {
-                $inviteUser->transfer_enable = ($inviteUser->transfer_enable ?? 0) + $inviteTransfer;
-                $inviteUser->save();
+                $this->addTrafficQuota($inviteUser, $inviteTransfer);
+                if (!$inviteUser->save()) {
+                    throw new ApiException('邀请人流量发放失败');
+                }
                 $inviteRewards['transfer_enable'] = $inviteTransfer;
             }
         }

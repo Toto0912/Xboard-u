@@ -162,9 +162,14 @@ class ThemeService
                 $newVersion = $config['version'] ?? '0.0.0';
                 if (version_compare($newVersion, $oldVersion, '>')) {
                     PackageFiles::replace($sourcePath, $targetPath);
-                    $this->cleanupThemeFiles($config['name']);
                     // 更新主题时保留用户配置
                     $this->initConfig($config['name'], true);
+                    if (self::activeTheme() === $config['name']) {
+                        $this->publish($config['name']);
+                        cache()->forget("theme_{$config['name']}_assets");
+                    } else {
+                        $this->cleanupThemeFiles($config['name']);
+                    }
                     return true;
                 } else {
                     throw new Exception('Theme exists and not a newer version');

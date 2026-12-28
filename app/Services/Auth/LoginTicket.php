@@ -18,6 +18,9 @@ final class LoginTicket
         Cache::put(CacheKey::get('TEMP_TOKEN', $code), [
             'user' => $user->getKey(),
             'credential' => hash('sha256', (string) $user->getAuthPassword()),
+            'email' => $user->email,
+            'is_admin' => (bool) $user->is_admin,
+            'is_staff' => (bool) $user->is_staff,
             'token' => $token instanceof PersonalAccessToken ? $token->getKey() : null,
             'method' => $method,
         ], $lifetime);
@@ -32,8 +35,7 @@ final class LoginTicket
             return false;
         }
         $user = User::find($ticket['user']);
-        if (!$user || $user->banned
-            || !hash_equals($ticket['credential'], hash('sha256', (string) $user->getAuthPassword()))) {
+        if (!$user || $user->banned || !self::matchesIdentity($ticket, $user)) {
             return false;
         }
         $latest = Cache::get('mail_login_latest:' . $user->id);
@@ -60,8 +62,15 @@ final class LoginTicket
         }
 
         $user = User::whereKey($ticket['user'])->lockForUpdate()->first();
-        if (!$user || $user->banned || !hash_equals($ticket['credential'], hash('sha256', (string) $user->getAuthPassword()))) {
+        if (!$user || $user->banned || !self::matchesIdentity($ticket, $user)) {
             return null;
+        }
+        // Superseded email links must not remain redeemable after a replacement was requested.
+        if (($ticket['method'] ?? 'email_link') === 'email_link') {
+            $latest = Cache::get('mail_login_latest:' . $user->id);
+            if (is_string($latest) && !hash_equals($latest, $code)) {
+                return null;
+            }
         }
         if (isset($ticket['token'])) {
             $token = $user->tokens()->find($ticket['token']);
@@ -71,6 +80,14 @@ final class LoginTicket
         }
 
         return ['user' => $user, 'method' => ($ticket['method'] ?? null) === 'quick_login' ? 'quick_login' : 'email_link'];
+    }
+
+    private static function matchesIdentity(array $ticket, User $user): bool
+    {
+        return hash_equals($ticket['credential'], hash('sha256', (string) $user->getAuthPassword()))
+            && (!isset($ticket['email']) || $ticket['email'] === $user->email)
+            && (!isset($ticket['is_admin']) || $ticket['is_admin'] === (bool) $user->is_admin)
+            && (!isset($ticket['is_staff']) || $ticket['is_staff'] === (bool) $user->is_staff);
     }
 
     public static function redirectPath(?string $target): string

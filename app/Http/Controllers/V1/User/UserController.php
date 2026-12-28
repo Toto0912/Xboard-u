@@ -40,6 +40,7 @@ class UserController extends Controller
 
     public function removeActiveSession(Request $request)
     {
+        $request->validate(['session_id' => ['required', 'integer', 'min:1']]);
         $user = $request->user();
         $authService = new AuthService($user);
         return $this->success($authService->removeSession($request->input('session_id')));
@@ -58,32 +59,44 @@ class UserController extends Controller
 
     public function changePassword(UserChangePassword $request)
     {
-        $user = $request->user();
-        if (
-            !Helper::multiPasswordVerify(
-                $user->password_algo,
-                $user->password_salt,
-                $request->input('old_password'),
-                $user->password
-            )
-        ) {
-            return $this->fail([400, __('The old password is wrong')]);
-        }
-        $user->password = password_hash($request->input('new_password'), PASSWORD_DEFAULT);
-        $user->password_algo = NULL;
-        $user->password_salt = NULL;
-        if (!$user->save()) {
-            return $this->fail([400, __('Save failed')]);
-        }
-        
-        $currentToken = $user->currentAccessToken();
-        if ($currentToken) {
-            $user->tokens()->where('id', '!=', $currentToken->id)->delete();
-        } else {
-            $user->tokens()->delete();
-        }
-        
-        return $this->success(true);
+        $actor = $request->user();
+        return DB::transaction(function () use ($request, $actor) {
+            $user = User::whereKey($actor->id)->lockForUpdate()->first();
+            $currentToken = $actor->currentAccessToken();
+            if (!$user || $user->banned) {
+                return $this->fail([403, __('Forbidden')]);
+            }
+            if ($currentToken instanceof \Laravel\Sanctum\PersonalAccessToken) {
+                $freshToken = $user->tokens()->find($currentToken->id);
+                if (!$freshToken || !AuthService::tokenIsCurrent($freshToken)) {
+                    return $this->fail([403, __('Forbidden')]);
+                }
+            }
+            if (
+                !Helper::multiPasswordVerify(
+                    $user->password_algo,
+                    $user->password_salt,
+                    $request->input('old_password'),
+                    $user->password
+                )
+            ) {
+                return $this->fail([400, __('The old password is wrong')]);
+            }
+            $user->password = password_hash($request->input('new_password'), PASSWORD_DEFAULT);
+            $user->password_algo = NULL;
+            $user->password_salt = NULL;
+            if (!$user->save()) {
+                return $this->fail([400, __('Save failed')]);
+            }
+
+            if ($currentToken instanceof \Laravel\Sanctum\PersonalAccessToken) {
+                $user->tokens()->where('id', '!=', $currentToken->id)->delete();
+            } else {
+                $user->tokens()->delete();
+            }
+
+            return $this->success(true);
+        });
     }
 
     public function info(Request $request)
@@ -209,6 +222,9 @@ class UserController extends Controller
                 }
                 if ($amount > $user->commission_balance) {
                     throw new \Exception(__('Insufficient commission balance'));
+                }
+                if ((int) $user->balance + (int) $amount > UserBalanceLog::MAX_BALANCE) {
+                    throw new \RuntimeException(__('Transfer failed'));
                 }
                 $user->commission_balance -= $amount;
                 $user->balance += $amount;

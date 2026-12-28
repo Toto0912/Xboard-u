@@ -20,9 +20,11 @@ class UserBalanceLog extends Model
     public const TYPE_GIFT_CARD = 'gift_card';
     public const TYPE_ADMIN_ADJUSTMENT = 'admin_adjustment';
     public const TYPE_COMMISSION_TRANSFER = 'commission_transfer';
+    public const MAX_BALANCE = 2147483647;
+    public const TYPE_UPGRADE_CREDIT = 'upgrade_credit';
     public const TYPE_OTHER = 'other';
 
-    public static function record(User $user, int $amount, string $type = self::TYPE_OTHER, ?string $orderNo = null): ?self
+    public static function record(User $user, int $amount, string $type = self::TYPE_OTHER, ?string $orderNo = null, ?int $operatorId = null, ?string $reason = null): ?self
     {
         if ($amount === 0) {
             return null;
@@ -35,6 +37,8 @@ class UserBalanceLog extends Model
             'amount' => $amount,
             'balance_after' => (int) $user->balance,
             'order_no' => $orderNo,
+            'operator_id' => $operatorId,
+            'reason' => $reason,
             'type' => $type,
             'source_ip' => $request?->ip(),
             'source_location' => null,

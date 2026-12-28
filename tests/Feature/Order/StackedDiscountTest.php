@@ -18,7 +18,7 @@ class StackedDiscountTest extends TestCase
 
     private function plan(float $price): Plan
     {
-        return Plan::create(['name' => 'Fixture', 'group_id' => 2, 'transfer_enable' => 20,
+        return $this->createSalePlan(['name' => 'Fixture', 'group_id' => 2, 'transfer_enable' => 20,
             'prices' => [Plan::PERIOD_MONTHLY => $price], 'show' => true, 'sell' => true, 'renew' => true,
             'capacity_limit' => null]);
     }

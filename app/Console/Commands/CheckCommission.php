@@ -7,6 +7,7 @@ use App\Models\CommissionBalanceLog;
 use Illuminate\Console\Command;
 use App\Models\Order;
 use App\Models\User;
+use App\Models\UserBalanceLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -60,7 +61,11 @@ class CheckCommission extends Command
                 if (!$order) {
                     return;
                 }
-                $order->commission_status = $this->creditInviters($order) ? 2 : 3;
+                $settled = $this->creditInviters($order);
+                if ($settled === null) {
+                    return;
+                }
+                $order->commission_status = $settled ? 2 : 3;
                 if (!$order->save()) {
                     throw new \RuntimeException("Failed to settle commission for order {$order->id}");
                 }
@@ -68,7 +73,7 @@ class CheckCommission extends Command
         }
     }
 
-    private function creditInviters(Order $order): bool
+    private function creditInviters(Order $order): ?bool
     {
         $inviteUserId = $order->invite_user_id;
         if ((int)admin_setting('commission_distribution_enable', 0)) {
@@ -105,18 +110,36 @@ class CheckCommission extends Command
         $wallet = (int)admin_setting('withdraw_close_enable', 0) ? 'balance' : 'commission_balance';
         $totalPercentage = 0;
         $allocatedCents = 0;
+        $credits = [];
         foreach ($recipients as [$inviter, $percentage]) {
             // Round the cumulative entitlement so per-level rounding cannot create or lose cents.
             $totalPercentage += $percentage;
             $totalCents = (int) round($order->commission_balance * $totalPercentage / 100, 0, PHP_ROUND_HALF_UP);
             $commissionBalance = $totalCents - $allocatedCents;
             $allocatedCents = $totalCents;
-            if (!$commissionBalance) continue;
+            if (!$commissionBalance) {
+                continue;
+            }
+            $balanceAfter = (int) $inviter->{$wallet} + $commissionBalance;
+            if ($commissionBalance < 0 || $totalCents > UserBalanceLog::MAX_BALANCE
+                || $balanceAfter < 0 || $balanceAfter > UserBalanceLog::MAX_BALANCE) {
+                Log::warning('Commission settlement exceeds wallet or order range', ['order_id' => $order->id, 'user_id' => $inviter->id]);
+                return null;
+            }
+            $credits[] = [$inviter, $commissionBalance];
+        }
+
+        foreach ($credits as [$inviter, $commissionBalance]) {
             if ($inviter->increment($wallet, $commissionBalance) === false) {
                 throw new \RuntimeException("Failed to credit commission for user {$inviter->id}");
             }
             if ($wallet === 'commission_balance') {
-                CommissionBalanceLog::record($inviter, $commissionBalance, CommissionBalanceLog::TYPE_EARNING, $order->trade_no, '订单佣金入账');
+                $ledger = CommissionBalanceLog::record($inviter, $commissionBalance, CommissionBalanceLog::TYPE_EARNING, $order->trade_no, '订单佣金入账');
+            } else {
+                $ledger = UserBalanceLog::record($inviter, $commissionBalance, UserBalanceLog::TYPE_COMMISSION_TRANSFER, $order->trade_no);
+            }
+            if (!$ledger?->exists) {
+                throw new \RuntimeException("Failed to record wallet credit for user {$inviter->id}");
             }
             $log = new CommissionLog([
                 'invite_user_id' => $inviter->id,
@@ -128,8 +151,9 @@ class CheckCommission extends Command
             if (!$log->save()) {
                 throw new \RuntimeException("Failed to record commission for order {$order->id}");
             }
-            // update order actual commission balance
-            $order->actual_commission_balance = $order->actual_commission_balance + $commissionBalance;
+        }
+        if ($credits) {
+            $order->actual_commission_balance = $allocatedCents;
         }
         return true;
     }

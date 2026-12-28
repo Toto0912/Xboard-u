@@ -5,6 +5,9 @@ namespace App\Http\Controllers\V2\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CouponGenerate;
 use App\Models\Coupon;
+use App\Models\Order;
+use App\Exceptions\ApiException;
+use App\Services\PlanReferenceService;
 use App\Support\AdminListQuery;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
@@ -73,23 +76,32 @@ class CouponController extends Controller
         }
 
         $params = $request->validated();
-        if (!$request->input('id')) {
-            if (!isset($params['code'])) {
-                $params['code'] = Helper::randomChar(8);
-            }
-            if (!Coupon::create($params)) {
-                return $this->fail([500, '创建失败']);
-            }
-        } else {
-            try {
-                Coupon::find($request->input('id'))->update($params);
-            } catch (\Exception $e) {
-                \Log::error($e);
-                return $this->fail([500, '保存失败']);
-            }
+        try {
+            return DB::transaction(function () use ($request, $params) {
+                PlanReferenceService::lock($params['limit_plan_ids'] ?? []);
+                if (!$request->input('id')) {
+                    if (!isset($params['code'])) {
+                        $params['code'] = Helper::randomChar(8);
+                    }
+                    if (!Coupon::create($params)) {
+                        return $this->fail([500, '创建失败']);
+                    }
+                } else {
+                    $coupon = Coupon::find($request->input('id'));
+                    if (!$coupon) {
+                        return $this->fail([400201, '优惠券不存在']);
+                    }
+                    $coupon->update($params);
+                }
+                return $this->success(true);
+            }, 3);
+        } catch (ApiException $e) {
+            throw $e;
+        } catch (\Exception $e) {
+            \Log::error($e);
+            return $this->fail([500, '保存失败']);
         }
 
-        return $this->success(true);
     }
 
     private function multiGenerate(CouponGenerate $request)
@@ -105,6 +117,7 @@ class CouponController extends Controller
         }
         try {
             DB::transaction(function () use ($coupons) {
+                PlanReferenceService::lock($coupons[0]['limit_plan_ids'] ?? []);
                 foreach (array_chunk($coupons, 50) as $chunk) {
                     Coupon::insert(array_map(function ($item) {
                         foreach (['limit_plan_ids', 'limit_period'] as $key) {
@@ -116,6 +129,8 @@ class CouponController extends Controller
                     }, $chunk));
                 }
             });
+        } catch (ApiException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return $this->fail([500, '生成失败']);
         }
@@ -144,14 +159,19 @@ class CouponController extends Controller
             'id.required' => '优惠券ID不能为空',
             'id.numeric' => '优惠券ID必须为数字'
         ]);
-        $coupon = Coupon::find($request->input('id'));
-        if (!$coupon) {
-            return $this->fail([400202, '优惠券不存在']);
-        }
-        if (!$coupon->delete()) {
-            return $this->fail([500, '删除失败']);
-        }
+        return DB::transaction(function () use ($request) {
+            $coupon = Coupon::lockForUpdate()->find($request->input('id'));
+            if (!$coupon) {
+                return $this->fail([400202, '优惠券不存在']);
+            }
+            if (Order::where('coupon_id', $coupon->id)->exists()) {
+                return $this->fail([409, '该优惠券已被订单引用，请改为停用']);
+            }
+            if (!$coupon->delete()) {
+                return $this->fail([500, '删除失败']);
+            }
 
-        return $this->success(true);
+            return $this->success(true);
+        }, 3);
     }
 }

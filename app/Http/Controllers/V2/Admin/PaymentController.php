@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Log;
 
 class PaymentController extends Controller
 {
+    private const CORE_PAYMENT_METHODS = ['EPay', 'AlipayF2F', 'BTCPay', 'CoinPayments', 'MGate'];
+
     public function getPaymentMethods()
     {
         $methods = [];
@@ -29,7 +31,7 @@ class PaymentController extends Controller
             $notifyUrl = url("/api/v1/guest/payment/notify/{$v->payment}/{$v->uuid}");
             if ($v->notify_domain) {
                 $parseUrl = parse_url($notifyUrl);
-                $notifyUrl = $v->notify_domain . $parseUrl['path'];
+                $notifyUrl = rtrim($v->notify_domain, '/') . $parseUrl['path'];
             }
             $payments[$k]['notify_url'] = $notifyUrl;
         }
@@ -38,17 +40,33 @@ class PaymentController extends Controller
 
     public function getPaymentForm(Request $request)
     {
+        $method = $request->input('payment');
+        if (!is_string($method) || trim($method) === '') {
+            return $this->fail([400, '支付方式不存在或未启用']);
+        }
+        $rawId = $request->input('id');
+        $id = null;
+        if (!$this->isBlankId($rawId)) {
+            $id = $this->positiveIntInput($rawId);
+            if ($id === null) {
+                return $this->fail([400, '支付方式不存在或未启用']);
+            }
+        }
         try {
-            $paymentService = new PaymentService($request->input('payment'), $request->input('id'));
+            $paymentService = new PaymentService($method, $id);
             return $this->success(collect($paymentService->form()));
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return $this->fail([400, '支付方式不存在或未启用']);
         }
     }
 
     public function show(Request $request)
     {
-        $payment = Payment::find($request->input('id'));
+        $id = $this->positiveIntInput($request->input('id'));
+        if ($id === null) {
+            return $this->fail([400202, '支付方式不存在']);
+        }
+        $payment = Payment::find($id);
         if (!$payment)
             return $this->fail([400202, '支付方式不存在']);
         $payment->enable = !$payment->enable;
@@ -63,35 +81,83 @@ class PaymentController extends Controller
             return $this->fail([400, '请在站点配置中配置站点地址']);
         }
         $params = $request->validate([
-            'name' => 'required',
-            'icon' => 'nullable',
-            'payment' => 'required',
+            'name' => 'required|string|max:255',
+            'icon' => 'nullable|string',
+            'payment' => 'required|string|max:16',
             'config' => 'required',
-            'notify_domain' => 'nullable|url',
-            'handling_fee_fixed' => 'nullable|integer|min:0',
+            'notify_domain' => 'nullable|url|max:128',
+            'handling_fee_fixed' => 'nullable|integer|min:0|max:2147483647',
             'handling_fee_percent' => 'nullable|numeric|between:0,100'
         ], [
             'name.required' => '显示名称不能为空',
+            'name.string' => '显示名称格式有误',
+            'name.max' => '显示名称不能超过255个字符',
+            'icon.string' => '图标格式有误',
             'payment.required' => '网关参数不能为空',
+            'payment.string' => '网关参数格式有误',
+            'payment.max' => '网关参数格式有误',
             'config.required' => '配置参数不能为空',
             'notify_domain.url' => '自定义通知域名格式有误',
+            'notify_domain.max' => '自定义通知域名不能超过128个字符',
             'handling_fee_fixed.integer' => '固定手续费格式有误',
+            'handling_fee_fixed.max' => '固定手续费数值过大',
             'handling_fee_percent.between' => '百分比手续费范围须在0-100之间'
         ]);
-        if ($request->input('id')) {
-            $payment = Payment::find($request->input('id'));
-            if (!$payment)
+        $config = $params['config'];
+        if (is_string($config)) {
+            $config = json_decode($config, true);
+        }
+        if (!is_array($config)) {
+            return $this->fail([422, '配置参数格式有误']);
+        }
+        $params['config'] = $config;
+        if (array_key_exists('notify_domain', $params) && $params['notify_domain'] !== null) {
+            $domain = $this->normalizeNotifyDomain($params['notify_domain']);
+            if ($domain === null) {
+                return $this->fail([422, '自定义通知域名格式有误']);
+            }
+            $params['notify_domain'] = $domain;
+        }
+        $rawId = $request->input('id');
+        if (!$this->isBlankId($rawId)) {
+            $id = $this->positiveIntInput($rawId);
+            if ($id === null) {
                 return $this->fail([400202, '支付方式不存在']);
+            }
             try {
-                $payment->update($params);
-            } catch (\Exception $e) {
+                return DB::transaction(function () use ($id, $params) {
+                    $payment = Payment::lockForUpdate()->find($id);
+                    if (!$payment) {
+                        return $this->fail([400202, '支付方式不存在']);
+                    }
+                    if ($params['payment'] !== $payment->payment) {
+                        return $this->fail([422, '已保存的支付方式不允许修改网关类型，请新建支付方式']);
+                    }
+                    if ($payment->payment === 'EPay'
+                        && $this->epayCredentialsChanged($payment, $params['config'])
+                        && $this->paymentHasReferences($id)) {
+                        return $this->fail([409, '该易支付渠道已有支付记录，请新建渠道并保留旧渠道用于回调']);
+                    }
+                    if (!$payment->update($params)) {
+                        throw new \RuntimeException('Payment update failed.');
+                    }
+                    return $this->success(true);
+                }, 3);
+            } catch (\Throwable $e) {
                 Log::error($e);
                 return $this->fail([500, '保存失败']);
             }
-            return $this->success(true);
+        }
+        if (!in_array($params['payment'], $this->availablePaymentMethods(), true)) {
+            return $this->fail([422, '不支持的支付方式']);
         }
         $params['uuid'] = Helper::randomChar(8);
-        if (!Payment::create($params)) {
+        try {
+            if (!Payment::create($params)) {
+                return $this->fail([500, '保存失败']);
+            }
+        } catch (\Throwable $e) {
+            Log::error($e);
             return $this->fail([500, '保存失败']);
         }
         return $this->success(true);
@@ -99,34 +165,121 @@ class PaymentController extends Controller
 
     public function drop(Request $request)
     {
-        $payment = Payment::find($request->input('id'));
-        if (!$payment)
+        $id = $this->positiveIntInput($request->input('id'));
+        if ($id === null) {
             return $this->fail([400202, '支付方式不存在']);
-        return $this->success($payment->delete());
+        }
+        try {
+            return DB::transaction(function () use ($id) {
+                $payment = Payment::lockForUpdate()->find($id);
+                if (!$payment) {
+                    return $this->fail([400202, '支付方式不存在']);
+                }
+                if ($this->paymentHasReferences($id)) {
+                    return $this->fail([400, '该支付方式已被订单或支付记录引用，无法删除，请改为停用']);
+                }
+                if (!$payment->delete()) {
+                    return $this->fail([500, '删除失败']);
+                }
+                return $this->success(true);
+            }, 3);
+        } catch (\Throwable $e) {
+            Log::error($e);
+            return $this->fail([500, '删除失败']);
+        }
     }
-
 
     public function sort(Request $request)
     {
-        $request->validate([
-            'ids' => 'required|array'
+        $params = $request->validate([
+            'ids' => 'required|array|list',
+            'ids.*' => 'integer|min:1|distinct'
         ], [
             'ids.required' => '参数有误',
-            'ids.array' => '参数有误'
+            'ids.array' => '参数有误',
+            'ids.list' => '参数有误',
+            'ids.*.integer' => '参数有误',
+            'ids.*.min' => '参数有误',
+            'ids.*.distinct' => '参数有误'
         ]);
         try {
-            DB::beginTransaction();
-            foreach ($request->input('ids') as $k => $v) {
-                if (!Payment::find($v)->update(['sort' => $k + 1])) {
-                    throw new \Exception();
+            DB::transaction(function () use ($params) {
+                foreach ($params['ids'] as $k => $v) {
+                    $payment = Payment::lockForUpdate()->find($v);
+                    if (!$payment || !$payment->update(['sort' => $k + 1])) {
+                        throw new \RuntimeException('payment sort failed');
+                    }
                 }
-            }
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
+            }, 3);
+        } catch (\Throwable $e) {
+            Log::error($e);
             return $this->fail([500, '保存失败']);
         }
 
         return $this->success(true);
+    }
+
+    private function availablePaymentMethods(): array
+    {
+        return array_values(array_unique(array_merge(
+            PaymentService::getAllPaymentMethodNames(),
+            self::CORE_PAYMENT_METHODS
+        )));
+    }
+
+    private function epayCredentialsChanged(Payment $payment, array $config): bool
+    {
+        $old = $payment->config ?? [];
+        $oldPid = $old['pid'] ?? null;
+        $newPid = $config['pid'] ?? null;
+        if (is_int($oldPid)) {
+            $oldPid = (string) $oldPid;
+        }
+        if (is_int($newPid)) {
+            $newPid = (string) $newPid;
+        }
+
+        return $oldPid !== $newPid || ($old['key'] ?? null) !== ($config['key'] ?? null);
+    }
+
+    private function paymentHasReferences(int $paymentId): bool
+    {
+        return DB::table('v2_order')->where('payment_id', $paymentId)->exists()
+            || DB::table('v2_order_payment_attempts')->where('payment_id', $paymentId)->exists()
+            || DB::table('v2_order_payment_receipts')->where('payment_id', $paymentId)->exists()
+            || DB::table('v2_cancelled_order_payments')->where('payment_id', $paymentId)->exists();
+    }
+
+    private function normalizeNotifyDomain(string $domain): ?string
+    {
+        $domain = trim($domain);
+        if ($domain === '') {
+            return null;
+        }
+        $parts = parse_url($domain);
+        if (!$parts || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+            || isset($parts['query']) || isset($parts['fragment'])
+            || !in_array($parts['path'] ?? '', ['', '/'], true)) {
+            return null;
+        }
+        return rtrim($domain, '/');
+    }
+
+    private function isBlankId(mixed $value): bool
+    {
+        return $value === null || $value === '' || $value === 0 || $value === '0';
+    }
+
+    private function positiveIntInput(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value > 0 ? $value : null;
+        }
+        if (is_string($value) && $value !== '' && ctype_digit($value)) {
+            $value = (int) $value;
+            return $value > 0 ? $value : null;
+        }
+        return null;
     }
 }

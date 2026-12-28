@@ -15,7 +15,7 @@ class UserBalanceLogController extends Controller
             'current' => ['sometimes', 'integer', 'min:1'],
             'page_size' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'user_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
-            'type' => ['sometimes', 'nullable', 'in:recharge,payment,refund,gift_card,admin_adjustment,commission_transfer,other'],
+            'type' => ['sometimes', 'nullable', 'in:recharge,payment,refund,upgrade_credit,gift_card,admin_adjustment,commission_transfer,other'],
             'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             'end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
         ]);
@@ -24,7 +24,7 @@ class UserBalanceLogController extends Controller
             ->with('user:id,email')
             ->select([
                 'id', 'user_id', 'amount', 'balance_after', 'order_no', 'type',
-                'source_ip', 'source_location', 'user_agent', 'created_at',
+                'source_ip', 'source_location', 'user_agent', 'operator_id', 'reason', 'created_at',
             ]);
 
         if (!empty($params['user_id'])) {

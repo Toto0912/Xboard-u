@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\MailTemplate;
 use App\Services\MailService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class MailTemplateController extends Controller
@@ -73,7 +72,7 @@ class MailTemplateController extends Controller
             ['name' => $params['name']],
             ['subject' => $params['subject'], 'content' => $params['content']]
         );
-        Cache::forget("mail_template:{$params['name']}");
+        MailService::invalidateTemplateCache($params['name']);
 
         return $this->success(true);
     }
@@ -87,7 +86,7 @@ class MailTemplateController extends Controller
         }
 
         MailTemplate::where('name', $name)->delete();
-        Cache::forget("mail_template:{$name}");
+        MailService::invalidateTemplateCache($name);
         return $this->success(true);
     }
 

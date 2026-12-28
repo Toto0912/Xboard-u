@@ -194,21 +194,26 @@ class NodeUserAuthorizationTest extends TestCase
     public function test_admin_plan_edits_read_the_current_user_and_target_plan_from_primary(): void
     {
         Bus::fake([NodeUserSyncJob::class]);
-        $oldPlan = Plan::create(['name' => 'old', 'group_id' => 7, 'transfer_enable' => 100]);
-        $newPlan = Plan::create(['name' => 'new', 'group_id' => 8, 'transfer_enable' => 100]);
-        $user = $this->user(41, ['plan_id' => $oldPlan->id]);
-        $replica = new \PDO('sqlite::memory:');
-        $replica->exec('CREATE TABLE v2_user (id INTEGER, plan_id INTEGER, group_id INTEGER)');
-        $replica->prepare('INSERT INTO v2_user VALUES (?, NULL, NULL)')->execute([$user->id]);
-        $replica->exec('CREATE TABLE v2_plan (id INTEGER, group_id INTEGER)');
-        $replica->prepare('INSERT INTO v2_plan VALUES (?, 7)')->execute([$newPlan->id]);
-
+        // The controller now owns a transaction. Do not alias RefreshDatabase's already
+        // transactional PDO under another connection with a zero transaction counter.
         $default = DB::getDefaultConnection();
-        config(['database.connections.admin_split' => config("database.connections.{$default}")]);
+        config(['database.connections.admin_split' => array_replace(config('database.connections.sqlite'), [
+            'database' => ':memory:', 'sticky' => false,
+        ])]);
         $split = DB::connection('admin_split');
-        $split->setPdo(DB::connection($default)->getPdo())->setReadPdo($replica);
+        $split->setTransactionManager(new \Illuminate\Database\DatabaseTransactionsManager());
         DB::setDefaultConnection('admin_split');
         try {
+            \Illuminate\Support\Facades\Artisan::call('migrate', ['--database' => 'admin_split', '--force' => true]);
+            $oldPlan = Plan::create(['name' => 'old', 'group_id' => 7, 'transfer_enable' => 100]);
+            $newPlan = Plan::create(['name' => 'new', 'group_id' => 8, 'transfer_enable' => 100]);
+            $user = $this->user(41, ['plan_id' => $oldPlan->id]);
+            $replica = new \PDO('sqlite::memory:');
+            $replica->exec('CREATE TABLE v2_user (id INTEGER, plan_id INTEGER, group_id INTEGER)');
+            $replica->prepare('INSERT INTO v2_user VALUES (?, NULL, NULL)')->execute([$user->id]);
+            $replica->exec('CREATE TABLE v2_plan (id INTEGER, group_id INTEGER)');
+            $replica->prepare('INSERT INTO v2_plan VALUES (?, 7)')->execute([$newPlan->id]);
+            $split->setReadPdo($replica);
             $this->assertNull(User::findOrFail($user->id)->plan_id);
             $this->assertSame(7, Plan::findOrFail($newPlan->id)->group_id);
             foreach ([[null, null], [$newPlan->id, 8]] as [$planId, $group]) {

@@ -63,7 +63,7 @@ class PaymentAttemptTest extends TestCase
         Bus::fake([OrderHandleJob::class]);
         $user = User::create(['email' => 'buyer@example.test', 'password' => 'fixture',
             'uuid' => '1ec79b57-0457-40b6-9e15-80189413e55b', 'token' => str_repeat('b', 32)]);
-        $plan = Plan::create(['name'=>'Monthly', 'group_id'=>7, 'transfer_enable'=>5,
+        $plan = $this->createSalePlan(['name'=>'Monthly', 'group_id'=>7, 'transfer_enable'=>5,
             'prices'=>[Plan::PERIOD_MONTHLY => 10], 'capacity_limit'=>null, 'show'=>true, 'sell'=>true]);
         Sanctum::actingAs($user);
         $this->order = Order::create(['user_id'=>$user->id, 'plan_id'=>$plan->id, 'trade_no'=>'order123',

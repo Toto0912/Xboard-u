@@ -86,6 +86,81 @@ class AccountCareTest extends TestCase
         $this->assertSame(3, $ticket->messages()->count());
     }
 
+    public function test_ticket_scan_rechecks_the_latest_reply_before_closing(): void
+    {
+        $owner = $this->user('close-race');
+        $staff = $this->user('close-staff', ['is_staff' => 1]);
+        $ticket = app(TicketService::class)->createTicket($owner->id, 'Question', 1, 'First');
+        $ticket->update([
+            'reply_status' => Ticket::REPLY_STATUS_REPLIED,
+            'last_reply_user_id' => $staff->id,
+            'updated_at' => time() - 90000,
+        ]);
+
+        $connection = DB::connection();
+        $intercepted = false;
+        $connection->beforeExecuting(function (string $query) use ($connection, $owner, $ticket, &$intercepted) {
+            if (!$intercepted && preg_match('/^update [`"]v2_ticket[`"]/i', $query)) {
+                $intercepted = true;
+                $connection->table('v2_ticket')->where('id', $ticket->id)->update([
+                    'last_reply_user_id' => $owner->id,
+                    'reply_status' => Ticket::REPLY_STATUS_WAITING,
+                    'updated_at' => time(),
+                ]);
+            }
+        });
+        $this->artisan('check:ticket')->assertSuccessful();
+        $this->assertTrue($intercepted);
+        $this->assertSame(Ticket::STATUS_OPENING, (int) $ticket->fresh()->status);
+    }
+
+    public function test_ticket_committed_reply_survives_a_notification_hook_exception(): void
+    {
+        $owner = $this->user('hook-owner');
+        $staff = $this->user('hook-admin', ['is_admin' => 1]);
+        $service = app(TicketService::class);
+        $ticket = $service->createTicket($owner->id, 'Question', 1, 'First');
+        \App\Services\Plugin\HookManager::register('ticket.reply.admin.after', static function (): void {
+            throw new \RuntimeException('fixture hook failure');
+        });
+        try {
+            $service->replyByAdmin($ticket->id, 'Saved reply', $staff->id);
+            $this->assertSame(2, $ticket->messages()->count());
+            Queue::assertPushed(SendEmailJob::class);
+        } finally {
+            \App\Services\Plugin\HookManager::remove('ticket.reply.admin.after');
+        }
+    }
+
+    public function test_reminder_scan_does_not_skip_users_when_an_earlier_user_opts_out(): void
+    {
+        $first = $this->user('scan-first', [
+            'remind_traffic' => true, 'remind_expire' => false, 'transfer_enable' => 1000, 'u' => 900,
+        ]);
+        $this->user('scan-second', [
+            'remind_traffic' => true, 'remind_expire' => false, 'transfer_enable' => 1000, 'u' => 900,
+        ]);
+
+        $stats = app(MailService::class)->processUsersInChunks(1, function () use ($first) {
+            User::whereKey($first->id)->update(['remind_traffic' => false]);
+        });
+        $this->assertSame(2, $stats['processed_users']);
+        Queue::assertPushed(SendEmailJob::class, 2);
+    }
+
+    public function test_template_invalidation_ignores_a_stale_cache_fill(): void
+    {
+        MailTemplate::create(['name' => 'notify', 'subject' => 'New subject', 'content' => '<p>New body</p>']);
+        MailService::invalidateTemplateCache('notify');
+        Cache::put('mail_template:notify', ['subject' => 'Old subject', 'content' => '<p>Old body</p>'], 3600);
+        Mail::shouldReceive('html')->once()->with('<p>New body</p>', \Mockery::type(\Closure::class));
+
+        $result = MailService::sendEmail([
+            'email' => 'fixture@example.test', 'subject' => 'Fixture', 'template_name' => 'notify',
+        ]);
+        $this->assertEmpty($result['error']);
+    }
+
     public function test_short_tickets_follow_token_lifetime_account_status_and_single_redemption(): void
     {
         $user = $this->user('devices');

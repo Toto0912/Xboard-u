@@ -119,6 +119,40 @@ class PanelWorkflowTest extends TestCase
             ->assertJsonPath('data.commission_month_withdrawal_paid', 300);
     }
 
+    public function test_dashboard_and_legacy_overview_use_payment_date_for_income(): void
+    {
+        $api = $this->admin();
+        $today = strtotime('today');
+        $month = strtotime(date('Y-m-01'));
+        DB::table('v2_order')->insert([
+            'created_at' => $month - 300, 'updated_at' => $today, 'paid_at' => $today,
+            'status' => 3, 'total_amount' => 123, 'trade_no' => (string) Str::uuid(),
+            'user_id' => 1, 'plan_id' => 1, 'period' => 'month_price', 'type' => 1,
+        ]);
+        $this->getJson($api.'/stat/getStats')->assertOk()
+            ->assertJsonPath('data.todayIncome', 123)->assertJsonPath('data.currentMonthIncome', 123);
+        $this->getJson($api.'/stat/getOverride')->assertOk()
+            ->assertJsonPath('data.day_income', 123)->assertJsonPath('data.month_income', 123);
+        $orders = $this->getJson($api.'/stat/getOrder')->assertOk()->json('data');
+        $this->assertSame([], $orders['list']);
+        $this->assertNull($orders['summary']['start_date']);
+        $this->assertNull($orders['summary']['end_date']);
+    }
+
+    public function test_listing_the_schedule_does_not_report_a_scheduler_heartbeat(): void
+    {
+        $key = CacheKey::get('SCHEDULE_LAST_CHECK_AT', null);
+        Cache::forget($key);
+        $this->artisan('schedule:list')->assertSuccessful();
+        $this->assertNull(Cache::get($key));
+
+        $schedule = app(\Illuminate\Console\Scheduling\Schedule::class);
+        $event = collect($schedule->events())->firstWhere('description', 'scheduler-heartbeat');
+        $this->assertNotNull($event);
+        $event->run(app());
+        $this->assertGreaterThanOrEqual(time() - 5, Cache::get($key));
+    }
+
     public function test_daily_aggregates_separate_creation_and_payment_and_exclude_the_end(): void
     {
         $service = new StatisticalService();

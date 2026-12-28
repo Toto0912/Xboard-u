@@ -30,8 +30,8 @@ class CurrentPeriodCreditTest extends TestCase
         $this->start = CarbonImmutable::now('UTC')->startOfMonth();
         $fields = ['name' => 'Fixture', 'group_id' => 3, 'transfer_enable' => 100, 'prices' => ['monthly' => 100],
             'show' => true, 'sell' => true, 'capacity_limit' => null];
-        $this->plan = Plan::create($fields);
-        $this->target = Plan::create($fields);
+        $this->plan = $this->createSalePlan($fields);
+        $this->target = $this->createSalePlan($fields);
         $this->user = User::create(['email' => 'credit@example.test', 'password' => 'fixture', 'token' => str_repeat('c', 32),
             'uuid' => '00000000-0000-4000-8000-000000000001', 'plan_id' => $this->plan->id, 'group_id' => 3,
             'transfer_enable' => 100 * 1073741824, 'expired_at' => $this->start->addMonth()->timestamp]);
@@ -69,6 +69,23 @@ class CurrentPeriodCreditTest extends TestCase
         $this->assertSame(Order::STATUS_COMPLETED, $old->fresh()->status);
         $this->assertSame(Order::STATUS_COMPLETED, $reset->fresh()->status);
         $this->assertSame($this->target->id, $this->user->fresh()->plan_id);
+    }
+
+    public function test_recorded_service_expiry_excludes_month_end_order_after_manual_extension(): void
+    {
+        $start = CarbonImmutable::parse('2031-01-31 12:00:00', 'UTC');
+        $source = $this->history($start, [
+            'service_opened_at' => $start->timestamp,
+            'service_expires_at' => $start->addMonthNoOverflow()->timestamp,
+        ]);
+        $this->travelTo(CarbonImmutable::parse('2031-03-01 12:00:00', 'UTC'));
+        $this->user->update(['expired_at' => now()->addDays(15)->timestamp]);
+
+        $order = OrderService::createFromRequest($this->user->fresh(), $this->target, 'monthly')->fresh();
+
+        $this->assertSame([], $order->surplus_order_ids);
+        $this->assertSame(0, (int) $order->surplus_amount);
+        $this->assertSame(Order::STATUS_COMPLETED, (int) $source->fresh()->status);
     }
 
     public function test_early_renewals_pool_only_what_was_paid_during_the_current_plan_segment(): void
@@ -178,7 +195,7 @@ class CurrentPeriodCreditTest extends TestCase
             'missing' => $second->delete(),
             'owner' => $second->update(['user_id' => $this->user->id + 100]),
             'plan' => $second->update(['plan_id' => $this->target->id]),
-            'user moved' => $this->user->update(['plan_id' => Plan::create(['name' => 'Other', 'group_id' => 3, 'transfer_enable' => 1])->id]),
+            'user moved' => $this->user->update(['plan_id' => $this->createSalePlan(['name' => 'Other', 'group_id' => 3, 'transfer_enable' => 1])->id]),
             'plan deleted' => $this->plan->delete(),
             'empty ids' => $upgrade->update(['surplus_order_ids' => []]),
             'invalid id' => $upgrade->update(['surplus_order_ids' => [$first->id, $second->id . 'x']]),

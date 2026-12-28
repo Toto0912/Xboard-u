@@ -15,13 +15,24 @@ class UserLoginLogController extends Controller
             'current' => ['sometimes', 'integer', 'min:1'],
             'page_size' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'user_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
-            'client_type' => ['sometimes', 'nullable', 'in:web,app'],
-            'login_method' => ['sometimes', 'nullable', 'in:password,email_link,quick_login,register'],
+            'user_email' => ['sometimes', 'nullable', 'string', 'max:254'],
+            'client_type' => ['sometimes', 'nullable', 'in:web,app,unknown'],
+            'login_method' => ['sometimes', 'nullable', 'in:password,email_link,quick_login,register,token,register_login'],
             'start_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
-            'end_date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+            'end_date' => array_merge(['sometimes', 'nullable', 'date_format:Y-m-d'], $request->filled('start_date') ? ['after_or_equal:start_date'] : []),
         ]);
+        if (isset($params['login_method'])) {
+            $params['login_method'] = match ($params['login_method']) {
+                'token' => 'quick_login',
+                'register_login' => 'register',
+                default => $params['login_method'],
+            };
+        }
 
         $query = UserLoginLog::query()->with('user:id,email');
+        if (!empty($params['user_email'])) {
+            $query->whereHas('user', fn ($user) => $user->byEmail($params['user_email']));
+        }
         foreach (['user_id', 'client_type', 'login_method'] as $filter) {
             if (!empty($params[$filter])) {
                 $query->where($filter, $params[$filter]);

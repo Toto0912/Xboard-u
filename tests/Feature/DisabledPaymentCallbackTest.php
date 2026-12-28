@@ -37,7 +37,7 @@ class DisabledPaymentCallbackTest extends TestCase
         $this->user = User::create(['email' => 'buyer@example.test', 'password' => 'fixture',
             'uuid' => 'a5817b30-1099-43ca-a2a0-5b46bb4e9e7c', 'token' => str_repeat('c', 32)]);
         Sanctum::actingAs($this->user);
-        $plan = Plan::create(['name' => 'Subscription', 'group_id' => 7, 'transfer_enable' => 8,
+        $plan = $this->createSalePlan(['name' => 'Subscription', 'group_id' => 7, 'transfer_enable' => 8,
             'prices' => [Plan::PERIOD_MONTHLY => 10], 'capacity_limit' => null, 'show' => true, 'sell' => true]);
         $this->order = Order::create(['user_id' => $this->user->id, 'trade_no' => 'disabled-quote', 'plan_id' => $plan->id,
             'type' => Order::TYPE_NEW_PURCHASE, 'period' => Plan::PERIOD_MONTHLY, 'total_amount' => 1000, 'status' => Order::STATUS_PENDING]);

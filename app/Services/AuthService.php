@@ -39,7 +39,7 @@ class AuthService
 
     public function getSessions(): array
     {
-        return $this->user->tokens()->get()->toArray();
+        return $this->user->tokens()->get()->filter(fn (PersonalAccessToken $token) => self::tokenIsCurrent($token))->values()->toArray();
     }
 
     public function removeSession(string $sessionId): bool

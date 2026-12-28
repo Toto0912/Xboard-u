@@ -138,6 +138,25 @@ class CommissionSettlementTest extends TestCase
         $this->assertSame([151, 150], $order->commission_log()->orderBy('id')->pluck('get_amount')->map(fn ($amount) => (int) $amount)->all());
     }
 
+    public function test_overflow_keeps_order_pending_and_other_orders_still_settle(): void
+    {
+        $this->settings(['withdraw_close_enable' => 1]);
+        $full = $this->inviter();
+        $full->update(['balance' => 2147483647]);
+        $other = $this->inviter();
+        $pending = $this->order($full);
+        $payable = $this->order($other);
+
+        $this->artisan('check:commission')->assertSuccessful();
+        $this->assertSame(1, (int) $pending->fresh()->commission_status);
+        $this->assertSame(2147483647, (int) $full->fresh()->balance);
+        $this->assertSame(2, (int) $payable->fresh()->commission_status);
+        $this->assertDatabaseMissing('v2_user_balance_log', ['order_no' => $pending->trade_no]);
+        $this->assertDatabaseHas('v2_user_balance_log', [
+            'user_id' => $other->id, 'order_no' => $payable->trade_no, 'amount' => 300, 'balance_after' => 300,
+        ]);
+    }
+
     public function test_configured_shares_above_one_hundred_percent_remain_payable(): void
     {
         $this->settings([

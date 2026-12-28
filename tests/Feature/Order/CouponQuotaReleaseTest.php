@@ -24,7 +24,7 @@ class CouponQuotaReleaseTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->plan = Plan::create([
+        $this->plan = $this->createSalePlan([
             'name' => 'Monthly plan', 'group_id' => 1, 'transfer_enable' => 10,
             'prices' => [Plan::PERIOD_MONTHLY => 10], 'show' => true, 'sell' => true, 'renew' => true,
             'capacity_limit' => null,
@@ -115,6 +115,18 @@ class CouponQuotaReleaseTest extends TestCase
         $this->assertFalse($coupon->show);
         $this->assertLessThan(time(), $coupon->ended_at);
         $this->buy()->assertStatus(400);
+    }
+
+    public function test_admin_cannot_delete_coupon_reserved_by_an_order(): void
+    {
+        $order = $this->order();
+        $this->user->update(['is_admin' => true]);
+        Sanctum::actingAs($this->user->fresh());
+        $this->postJson('/api/v2/'.hash('crc32b', config('app.key')).'/coupon/drop', [
+            'id' => $this->coupon->id,
+        ])->assertStatus(409);
+        $this->assertSame($this->coupon->id, (int) $order->fresh()->coupon_id);
+        $this->assertDatabaseHas('v2_coupon', ['id' => $this->coupon->id]);
     }
 
     public function test_admin_cancels_after_original_coupon_is_deleted_without_crediting_replacement(): void

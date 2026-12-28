@@ -76,7 +76,7 @@ class MailService
             })
             ->where('banned', false)
             ->whereNotNull('email')
-            ->chunk($chunkSize, function ($users) use (&$statistics, $progressCallback) {
+            ->chunkById($chunkSize, function ($users) use (&$statistics, $progressCallback) {
                 $this->processUserChunk($users, $statistics);
 
                 if ($progressCallback) {
@@ -226,6 +226,12 @@ class MailService
      *   - error: 如果邮件发送失败，包含错误信息；否则为 null
      * @throws \InvalidArgumentException 如果 $params 参数缺少必要的字段，抛出此异常
      */
+    public static function invalidateTemplateCache(string $name): void
+    {
+        Cache::forever("mail_template_version:{$name}", (string) \Illuminate\Support\Str::uuid());
+        Cache::forget("mail_template:{$name}");
+    }
+
     public static function sendEmail(array $params)
     {
         $email = $params['email'];
@@ -257,7 +263,10 @@ class MailService
             // Cache only scalar template data: object deserialization may be disabled.
             // Rebuild legacy model entries (including __PHP_Incomplete_Class) on read.
             // Keep the 'none' sentinel for templates that don't exist in DB.
-            $cacheKey = "mail_template:{$templateName}";
+            $version = Cache::get("mail_template_version:{$templateName}");
+            $cacheKey = $version === null
+                ? "mail_template:{$templateName}"
+                : "mail_template:{$templateName}:{$version}";
             $cached = Cache::get($cacheKey);
             if ($cached === 'none') {
                 $dbTemplate = null;

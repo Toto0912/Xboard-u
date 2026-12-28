@@ -11,18 +11,26 @@ use App\Models\Order;
 use App\Models\User;
 use App\Utils\Helper;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class InviteController extends Controller
 {
     public function save(Request $request)
     {
-        if (InviteCode::where('user_id', $request->user()->id)->where('status', 0)->count() >= admin_setting('invite_gen_limit', 5)) {
-            return $this->fail([400,__('The maximum number of creations has been reached')]);
-        }
-        $inviteCode = new InviteCode();
-        $inviteCode->user_id = $request->user()->id;
-        $inviteCode->code = Helper::randomChar(8);
-        return $this->success($inviteCode->save());
+        return DB::transaction(function () use ($request) {
+            $id = $request->user()->id;
+            if (DB::getDriverName() === 'sqlite') {
+                User::whereKey($id)->toBase()->update(['id' => DB::raw('id')]);
+            }
+            User::lockForUpdate()->findOrFail($id);
+            if (InviteCode::where('user_id', $id)->where('status', 0)->count() >= admin_setting('invite_gen_limit', 5)) {
+                return $this->fail([400, __('The maximum number of creations has been reached')]);
+            }
+            $inviteCode = new InviteCode();
+            $inviteCode->user_id = $id;
+            $inviteCode->code = Helper::randomChar(8);
+            return $this->success($inviteCode->save());
+        }, 3);
     }
 
     public function details(Request $request)
@@ -48,7 +56,7 @@ class InviteController extends Controller
         $firstLevel = admin_setting('commission_distribution_enable', 0)
             ? (int) admin_setting('commission_distribution_l1') : 100;
         $pendingCommission = Order::whereIn('status', Order::COMMISSION_ELIGIBLE_STATUSES)
-            ->where('commission_status', 0)
+            ->whereIn('commission_status', [0, 1])
             ->where('invite_user_id', $user->id)
             // Settlement rounds each order's cumulative first-level share to whole cents.
             ->selectRaw('SUM(ROUND(1.0 * commission_balance * ? / 100)) AS pending', [$firstLevel])

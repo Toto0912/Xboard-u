@@ -56,7 +56,18 @@ class UserPartialUpdateTest extends TestCase
         }
         $this->postJson($path, $edit + ['expected_balance' => 10, 'expected_commission_balance' => 0.29])->assertOk();
         $this->assertDatabaseHas('v2_user', ['id' => 2, 'balance' => 229, 'commission_balance' => 0, 'remarks' => 'new']);
-        $this->postJson($path, ['id' => 2, 'balance' => 3])->assertOk();
+        $this->postJson($path, ['id' => 2, 'balance' => 3])->assertUnprocessable();
+        foreach ([-1, 21474836.48] as $invalid) {
+            $this->postJson($path, ['id' => 2, 'balance' => $invalid, 'expected_balance' => 2.29])->assertUnprocessable();
+        }
+        $this->postJson($path, [
+            'id' => 2, 'balance' => 3, 'expected_balance' => 2.29, 'balance_reason' => 'reconciled',
+        ])->assertOk();
+        $this->assertDatabaseHas('v2_user_balance_log', [
+            'user_id' => 2, 'operator_id' => 1, 'reason' => 'reconciled', 'amount' => 71, 'balance_after' => 300,
+        ]);
+        $this->assertFalse((new \App\Services\UserService())->addBalance(2, 2147483647));
+
         $this->assertDatabaseHas('v2_user', ['id' => 2, 'balance' => 300]);
     }
 

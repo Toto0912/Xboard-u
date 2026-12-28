@@ -192,4 +192,36 @@ class TrafficBatchConsumerTest extends TestCase
         Bus::assertDispatchedTimes(ProcessTrafficBatchTask::class, 5);
         $this->artisan('traffic:batches --status')->expectsOutput('Receipts: 1, duplicate requests: 0, conflicts: 0')->assertSuccessful();
     }
+
+    public function test_permanently_failed_task_is_not_redispatched_and_finalizes_the_receipt(): void
+    {
+        [$id, , $jobs] = $this->receipt();
+        foreach (['user_stat', 'server_stat', 'activity'] as $kind) {
+            $jobs[$kind]->handle();
+        }
+        $jobs['usage']->failed(new RuntimeException('batch failed permanently'));
+        $usage = DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'usage')->first();
+        $this->assertNotNull($usage->failed_at);
+        $this->assertNull($usage->available_at);
+        $this->assertNull(DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'quota_check')->first());
+        $receipt = DB::table('v2_traffic_batches')->find($id);
+        $this->assertNotNull($receipt->completed_at);
+        $this->assertNull($receipt->payload);
+        $this->assertSame(0, TrafficBatchOutbox::dispatchDue($id));
+        $this->assertSame(0, DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->whereNull('failed_at')->count());
+    }
+
+    public function test_failed_stage_keeps_sibling_stages_running_until_the_receipt_completes(): void
+    {
+        [$id, , $jobs] = $this->receipt();
+        $jobs['user_stat']->failed(new RuntimeException('user stat failed'));
+        $this->assertNull(DB::table('v2_traffic_batches')->find($id)->completed_at);
+        foreach (['usage', 'server_stat', 'quota_check', 'activity'] as $kind) {
+            $jobs[$kind]->handle();
+        }
+        $receipt = DB::table('v2_traffic_batches')->find($id);
+        $this->assertNotNull($receipt->completed_at);
+        $this->assertNull($receipt->payload);
+        $this->assertNotNull(DB::table('v2_traffic_batch_tasks')->where('receipt_id', $id)->where('kind', 'user_stat')->value('failed_at'));
+    }
 }

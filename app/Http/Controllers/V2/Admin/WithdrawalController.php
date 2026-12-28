@@ -73,8 +73,12 @@ class WithdrawalController extends Controller
             } else {
                 $user = User::whereKey($withdrawal->user_id)->lockForUpdate()->first();
                 if (!$user) return 'missing_user';
-                $user->commission_balance = (int) $user->commission_balance + (int) $withdrawal->amount;
-                $user->save();
+                $newBalance = (int) $user->commission_balance + (int) $withdrawal->amount;
+                if ($newBalance > \App\Models\UserBalanceLog::MAX_BALANCE) return 'balance_limit';
+                $user->commission_balance = $newBalance;
+                if (!$user->save()) {
+                    throw new \RuntimeException('Could not return withdrawal balance');
+                }
                 CommissionBalanceLog::record($user, (int) $withdrawal->amount, CommissionBalanceLog::TYPE_WITHDRAWAL_RETURN, (string) $withdrawal->id, '提现审核拒绝，佣金退回');
                 $withdrawal->status = Withdrawal::STATUS_REJECTED;
                 $title = '审核拒绝';
@@ -82,13 +86,16 @@ class WithdrawalController extends Controller
                 $eventType = 'review_rejected';
             }
             $withdrawal->updated_at = time();
-            $withdrawal->save();
+            if (!$withdrawal->save()) {
+                throw new \RuntimeException('Could not update withdrawal status');
+            }
             $this->event($withdrawal, $eventType, $withdrawal->status, $title, $description, $operatorId);
             $this->systemMessage($withdrawal, $operatorId, $title . "\n" . $description);
             return $withdrawal;
         });
         if ($result === 'missing') return $this->fail([404, '提现申请不存在']);
         if ($result === 'missing_user') return $this->fail([404, '申请用户不存在']);
+        if ($result === 'balance_limit') return $this->fail([409, '退回后佣金余额将超出上限，申请保持待审核']);
         if ($result === 'conflict') return $this->fail([409, '该申请已审核或状态已变化']);
         return $this->success($this->summary($result, true));
     }
@@ -116,7 +123,9 @@ class WithdrawalController extends Controller
             $withdrawal->payment_reference = $request->input('reference') ?: null;
             $withdrawal->payment_remark = trim((string) $request->input('remark')) ?: null;
             $withdrawal->updated_at = time();
-            $withdrawal->save();
+            if (!$withdrawal->save()) {
+                throw new \RuntimeException('Could not update withdrawal status');
+            }
             $title = $paid ? '打款完成' : '打款失败';
             $description = $paid
                 ? '提现已完成打款' . ($withdrawal->payment_reference ? '，流水号：' . $withdrawal->payment_reference : '')

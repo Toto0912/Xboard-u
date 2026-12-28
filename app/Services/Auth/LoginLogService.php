@@ -28,14 +28,7 @@ class LoginLogService
 
     private function writeRecord(User $user, Request $request, string $loginMethod): void
     {
-        $requestedClientType = $request->input('client_type');
-        $clientType = strtolower(is_string($requestedClientType) && $requestedClientType !== ''
-            ? $requestedClientType
-            : (string) ($request->header('X-Xboard-Client-Type') ?: $request->header('X-Client-Type')));
-        if (!in_array($clientType, ['web', 'app'], true)) {
-            $userAgent = (string) $request->userAgent();
-            $clientType = preg_match('/Mozilla\//i', $userAgent) ? 'web' : 'app';
-        }
+        $clientType = $this->detectClientType($request);
 
         UserLoginLog::create([
             'user_id' => $user->id,
@@ -62,6 +55,27 @@ class LoginLogService
                     });
             })->delete();
         }
+    }
+
+    private function detectClientType(Request $request): string
+    {
+        // These values are client-reported telemetry, never authorization evidence.
+        foreach ([$request->input('client_type'), $request->header('X-Xboard-Client-Type'), $request->header('X-Client-Type')] as $candidate) {
+            if (is_string($candidate) && in_array($type = strtolower(trim($candidate)), ['web', 'app'], true)) {
+                return $type;
+            }
+        }
+        if ($this->headerValue($request, 'X-Xboard-App-Name', 100) !== null) {
+            return 'app';
+        }
+        $ua = (string) $request->userAgent();
+        if ($request->header('Sec-Fetch-Mode') || preg_match('/Mozilla\/.*(?:Chrome\/|Safari\/|Firefox\/|Edg\/|Trident\/)/i', $ua)) {
+            return 'web';
+        }
+        if (preg_match('/\b(?:okhttp|CFNetwork|Dart|Dalvik)\//i', $ua)) {
+            return 'app';
+        }
+        return 'unknown';
     }
 
     private function headerValue(Request $request, string $header, int $maxLength): ?string

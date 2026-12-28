@@ -23,17 +23,17 @@ class PlanSave extends FormRequest
     public function rules(): array
     {
         return [
-            'id' => 'nullable|integer',
+            'id' => 'nullable|integer|min:0|max:2147483647',
             'name' => 'required|string|max:255',
             'content' => 'nullable|string',
-            'reset_traffic_method' => 'integer|nullable',
-            'transfer_enable' => 'integer|required|min:1',
+            'reset_traffic_method' => 'nullable|integer|in:0,1,2,3,4',
+            'transfer_enable' => 'integer|required|min:1|max:8589934591',
             'prices' => 'nullable|array',
             'prices.*' => 'nullable|numeric|min:0',
-            'group_id' => 'integer|nullable',
-            'speed_limit' => 'integer|nullable|min:0',
-            'device_limit' => 'integer|nullable|min:0',
-            'capacity_limit' => 'integer|nullable|min:0',
+            'group_id' => 'nullable|integer|min:0|max:2147483647',
+            'speed_limit' => 'integer|nullable|min:0|max:2147483647',
+            'device_limit' => 'integer|nullable|min:0|max:2147483647',
+            'capacity_limit' => 'integer|nullable|min:0|max:2147483647',
             'tags' => 'array|nullable',
         ];
     }
@@ -82,11 +82,15 @@ class PlanSave extends FormRequest
                         "prices.{$period}", 
                         "价格必须是数字格式"
                     );
+                } elseif (!is_finite($numericPrice) || $numericPrice > 21474836.47) {
+                    $validator->errors()->add("prices.{$period}", "价格超出允许范围");
                 } elseif ($numericPrice < 0) {
                     $validator->errors()->add(
                         "prices.{$period}", 
                         "价格必须大于等于 0（如不需要此周期请留空）"
                     );
+                } elseif ($numericPrice > 0 && $numericPrice < 0.01) {
+                    $validator->errors()->add("prices.{$period}", "价格至少为 0.01 元");
                 }
             }
         }
@@ -99,8 +103,12 @@ class PlanSave extends FormRequest
     {
         $attributes = $this->validated();
         if (array_key_exists('prices', $attributes)) {
-            $prices = array_filter($attributes['prices'] ?? [], fn ($price, $period) => Plan::isSalePrice($period, $price), ARRAY_FILTER_USE_BOTH);
-            $attributes['prices'] = array_map(fn ($price) => round((float) $price, 2), $prices);
+            if (!is_array($attributes['prices'])) {
+                unset($attributes['prices']);
+            } else {
+                $prices = array_filter($attributes['prices'], fn ($price, $period) => Plan::isSalePrice($period, $price), ARRAY_FILTER_USE_BOTH);
+                $attributes['prices'] = array_map(fn ($price) => round((float) $price, 2), $prices);
+            }
         }
         return $attributes;
     }
@@ -119,7 +127,9 @@ class PlanSave extends FormRequest
             'prices.array' => '价格配置格式错误',
             'prices.*.numeric' => '价格必须是数字',
             'prices.*.min' => '价格不能为负数',
+            'reset_traffic_method.in' => '流量重置方式格式有误',
             'group_id.integer' => '权限组ID必须是整数',
+            'group_id.min' => '权限组ID不能为负数',
             'speed_limit.integer' => '速度限制必须是整数',
             'speed_limit.min' => '速度限制不能为负数',
             'device_limit.integer' => '设备限制必须是整数',

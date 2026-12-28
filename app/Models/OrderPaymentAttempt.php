@@ -15,7 +15,7 @@ class OrderPaymentAttempt extends Model
     // The caller holds the order lock. Identical quotes use the same merchant reference on retries.
     public static function quote(Order $order, Payment $payment, bool $supportsReferences, ?string $currency = null): self
     {
-        if ($payment->handling_fee_fixed < 0) {
+        if ($payment->handling_fee_fixed < 0 || $payment->handling_fee_percent < 0 || $payment->handling_fee_percent > 100) {
             throw new ApiException(__('Invalid payment handling fee'));
         }
         $attempts = self::where('order_id', $order->id);
@@ -27,6 +27,9 @@ class OrderPaymentAttempt extends Model
         $fee = null;
         if ($payment->handling_fee_fixed || $payment->handling_fee_percent) {
             $fee = (int) round($order->total_amount * $payment->handling_fee_percent / 100 + $payment->handling_fee_fixed);
+        }
+        if ($fee !== null && $fee > 2147483647) {
+            throw new ApiException(__('Invalid payment handling fee'));
         }
         $quotes = $attempts->where('payment_id', $payment->id);
         // A plugin that uses the public order number cannot distinguish a later quote on this channel.

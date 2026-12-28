@@ -200,8 +200,8 @@ class OrderServiceConcurrencyTest extends TestCase
 
     private function makePlan(array $overrides = []): Plan
     {
-        return Plan::create(array_merge([
-            'group_id' => null,
+        return $this->createSalePlan(array_merge([
+            'group_id' => 1,
             'transfer_enable' => 1111,
             'name' => 'Race Test Plan',
             'speed_limit' => null,

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Setting as SettingModel;
+use App\Services\PlanReferenceService;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
@@ -50,9 +51,7 @@ class Setting
      */
     public function set(string $key, mixed $value = null): bool
     {
-        SettingModel::createOrUpdate(strtolower($key), $value);
-        $this->flush();
-        return true;
+        return $this->save([$key => $value]);
     }
 
     /**
@@ -61,6 +60,8 @@ class Setting
     public function save(array $settings): bool
     {
         DB::transaction(function () use ($settings) {
+            // Acquire the same plan lock used by deletion before storing a trial plan reference.
+            PlanReferenceService::lock([array_change_key_case($settings)['try_out_plan_id'] ?? 0]);
             foreach ($settings as $key => $value) {
                 SettingModel::createOrUpdate(strtolower($key), $value);
             }

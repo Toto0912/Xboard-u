@@ -324,6 +324,7 @@ class StatisticalService
             DB::raw('sum(d) as d'),
             DB::raw('sum(u) + sum(d) as total')
         ])
+            ->where('record_type', 'd')
             ->where('record_at', '>=', $this->startAt)
             ->where('record_at', '<', $this->endAt)
             ->groupBy('user_id')
@@ -348,6 +349,7 @@ class StatisticalService
             DB::raw('sum(d) as d'),
             DB::raw('sum(u) + sum(d) as total')
         ])
+            ->where('record_type', 'd')
             ->where('record_at', '>=', $this->startAt)
             ->where('record_at', '<', $this->endAt)
             ->groupBy('server_id', 'server_type')

@@ -1,4 +1,6 @@
 {
+    "No purchasable subscription period is configured": "套餐未配置可购买的订阅周期",
+    "Subscription plan has no valid server group": "套餐未绑定有效的权限组",
     "The user does not exist": "该用户不存在",
     "The old password is wrong": "旧密码有误",
     "Save failed": "保存失败",

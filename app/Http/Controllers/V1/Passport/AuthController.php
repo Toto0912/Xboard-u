@@ -109,11 +109,25 @@ class AuthController extends Controller
             return $this->fail($result);
         }
 
-        if ($adminEntry && (bool) $result->is_admin !== ($scope === 'admin_login')) {
+        // Recheck the authenticated credential under the same user row lock used by password reset.
+        // A password change, ban or role change must not be followed by a new session from a stale login.
+        $authData = DB::transaction(function () use ($result, $scope, $adminEntry) {
+            $fresh = User::whereKey($result->id)->lockForUpdate()->first();
+            if (!$fresh || $fresh->banned
+                || $fresh->email !== $result->email
+                || $fresh->getAuthPassword() !== $result->getAuthPassword()
+                || $fresh->password_algo !== $result->password_algo
+                || $fresh->password_salt !== $result->password_salt
+                || (bool) $fresh->is_admin !== (bool) $result->is_admin
+                || (bool) $fresh->is_staff !== (bool) $result->is_staff
+                || ($adminEntry && (bool) $fresh->is_admin !== ($scope === 'admin_login'))) {
+                return null;
+            }
+            return (new AuthService($fresh))->generateAuthData($scope === 'admin_login' && app(CaptchaService::class)->isScopeEnabled('admin_login'));
+        });
+        if (!$authData) {
             return $this->fail([403, __('Forbidden')]);
         }
-        $authService = new AuthService($result);
-        $authData = $authService->generateAuthData($scope === 'admin_login' && app(CaptchaService::class)->isScopeEnabled('admin_login'));
         app(LoginLogService::class)->record($result, $request, 'password');
         return $this->success($authData);
     }

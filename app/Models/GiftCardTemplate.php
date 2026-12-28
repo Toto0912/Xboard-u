@@ -145,7 +145,7 @@ class GiftCardTemplate extends Model
 
         // 检查付费用户条件
         if (isset($conditions['paid_user_only']) && $conditions['paid_user_only']) {
-            $paidOrderExists = $user->orders()->where('status', Order::STATUS_COMPLETED)->exists();
+            $paidOrderExists = $user->orders()->whereIn('status', [Order::STATUS_COMPLETED, Order::STATUS_DISCOUNTED])->exists();
             if (!$paidOrderExists) {
                 return false;
             }

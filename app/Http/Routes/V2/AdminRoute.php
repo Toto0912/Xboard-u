@@ -133,6 +133,8 @@ class AdminRoute
                 $router->post('/assign', [OrderController::class, 'assign']);
                 $router->post('/paid', [OrderController::class, 'paid']);
                 $router->post('/cancel', [OrderController::class, 'cancel']);
+                $router->post('/retry', [OrderController::class, 'retry']);
+                $router->post('/confirmResetRefund', [OrderController::class, 'confirmResetRefund']);
                 $router->post('/detail', [OrderController::class, 'detail']);
             });
 
@@ -150,6 +152,7 @@ class AdminRoute
                 $router->post('/dumpCSV', [UserController::class, 'dumpCSV']);
                 $router->post('/sendMail', [UserController::class, 'sendMail']);
                 $router->post('/ban', [UserController::class, 'ban']);
+                $router->post('/unban', [UserController::class, 'unban']);
                 $router->post('/resetSecret', [UserController::class, 'resetSecret']);
                 $router->post('/setInviteUser', [UserController::class, 'setInviteUser']);
                 $router->post('/destroy', [UserController::class, 'destroy']);

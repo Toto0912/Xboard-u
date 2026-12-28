@@ -137,7 +137,7 @@ class OrderService
     {
         $openedOrder = DB::transaction(function () {
             $order = $this->lockCurrentOrderWhenStatus(Order::STATUS_PROCESSING);
-            if (!$order) {
+            if (!$order || $order->reset_conflict_at !== null) {
                 return null;
             }
 
@@ -148,6 +148,13 @@ class OrderService
 
             $this->user = User::lockForUpdate()->find($order->user_id);
             $period = PlanService::getPeriodKey($order->period);
+            if ($period === Plan::PERIOD_RESET_TRAFFIC && !PlanService::canApplyPurchasedReset($plan, $this->user)) {
+                // Preserve the paid order for reconciliation; never reset unrelated entitlements.
+                $order->reset_conflict_at = time();
+                $order->saveOrFail();
+                Log::warning('Paid reset order no longer matches active subscription', ['order_id' => $order->id]);
+                return null;
+            }
             if ($period !== Plan::PERIOD_RESET_TRAFFIC
                 && !(new PlanService($plan))->canHoldSeat($this->user, $order)) {
                 // Keep a previously paid, oversubscribed sale in PROCESSING for check:order to retry.
@@ -156,7 +163,11 @@ class OrderService
             HookManager::call('order.open.before', $order);
 
             if ($order->surplus_credit) {
-                $this->user->balance += $order->surplus_credit;
+                $newBalance = (int) $this->user->balance + $order->surplus_credit;
+                if ($newBalance < 0 || $newBalance > UserBalanceLog::MAX_BALANCE) {
+                    throw new \RuntimeException('Upgrade credit exceeds account balance range.');
+                }
+                $this->user->balance = $newBalance;
             }
 
             if ($order->surplus_order_ids) {
@@ -172,10 +183,14 @@ class OrderService
                 $this->buyByOneTime($plan);
             } elseif ($period !== Plan::PERIOD_RESET_TRAFFIC) {
                 $this->buyByPeriod($order, $plan);
+                $order->service_opened_at = time();
+                $order->service_expires_at = $this->user->expired_at;
             }
 
-            $this->setSpeedLimit($plan->speed_limit);
-            $this->setDeviceLimit($plan->device_limit);
+            if ($period !== Plan::PERIOD_RESET_TRAFFIC) {
+                $this->setSpeedLimit($plan->speed_limit);
+                $this->setDeviceLimit($plan->device_limit);
+            }
 
             if (!$this->user->save()) {
                 throw new \RuntimeException('用户信息保存失败');
@@ -184,7 +199,7 @@ class OrderService
                 UserBalanceLog::record(
                     $this->user,
                     (int) $order->surplus_credit,
-                    UserBalanceLog::TYPE_REFUND,
+                    UserBalanceLog::TYPE_UPGRADE_CREDIT,
                     $order->trade_no
                 );
             }
@@ -215,7 +230,11 @@ class OrderService
         $order = $openedOrder;
         $this->order = $order;
 
-        HookManager::call('order.open.after', $order);
+        try {
+            HookManager::call('order.open.after', $order);
+        } catch (\Throwable $e) {
+            Log::error($e);
+        }
     }
 
 
@@ -356,42 +375,48 @@ class OrderService
         return (int) max(0, $paid * $ratio);
     }
 
+    public function validateUpgradeCredit(): void
+    {
+        $order = $this->order;
+        if ((int) $order->type !== Order::TYPE_UPGRADE || (int) $order->surplus_amount <= 0) {
+            return;
+        }
+        $basis = $order->surplus_basis;
+        $timeOnly = ($basis['mode'] ?? null) === 'time';
+        $user = ($timeOnly ? User::sharedLock() : User::lockForUpdate())->findOrFail($order->user_id);
+        $ids = $order->surplus_order_ids ?? [];
+        $sources = Order::query()->useWritePdo()->where('user_id', $user->id)->where('plan_id', $user->plan_id)
+            ->where('status', Order::STATUS_COMPLETED)->whereIntegerInRaw('id', $ids)
+            ->when($timeOnly, fn ($query) => $query->sharedLock())->get();
+        if ($basis === null && $user->expired_at === null && $sources->count() === 1
+            && PlanService::getPeriodKey($sources->first()->period) === Plan::PERIOD_ONETIME) {
+            $basis = ['mode' => 'once', 'plan' => $user->plan_id, 'quota' => (int) $user->transfer_enable];
+        } elseif ($basis === null && $ids && $user->expired_at !== null) {
+            $at = (int) $order->created_at;
+            $history = $this->currentPeriodOrders($user, $at);
+            if ($history->isNotEmpty() && $history->pluck('id')->sort()->values()->all() === collect($ids)->sort()->values()->all()
+                && $user->plan && $user->plan->updated_at <= $at) {
+                $seconds = $user->expired_at - $history->first()->service_at;
+                $months = $history->sum(fn ($item) => self::STR_TO_TIME[PlanService::getPeriodKey($item->period)] ?? 0);
+                // Without the historical switch, require both possible modes to cover the original quote.
+                $basis = ['mode' => 'period', 'plan' => $user->plan_id, 'quota' => $user->plan->transfer_enable * $months,
+                    'time_ratio' => $seconds > 0 ? min(1, max(0, $user->expired_at - $at) / $seconds) : 0];
+            }
+        }
+        if (!$basis || (int) ($basis['plan'] ?? 0) !== (int) $user->plan_id || !$ids || count($ids) !== $sources->count()
+            || ($timeOnly && (array_diff($ids, $sources->modelKeys()) || !Plan::sharedLock()->find($user->plan_id, ['id'])))) {
+            throw new ApiException(__('无法核对原套餐折抵依据，请先取消此订单，再重新下单。'));
+        }
+        if (!$timeOnly && $this->usageCredit($basis, $sources->sum(fn (Order $source) => $this->netOrderValue($source)), $user) < $order->surplus_amount) {
+            throw new ApiException(__('套餐用量已变化，原折抵金额不足。请先取消此订单，再重新下单。'));
+        }
+    }
+
     // Called inside checkout's transaction, after locking the pending order and its plan.
     public function confirmZeroPayment(): void
     {
-        $order = $this->order;
-        if ((int) $order->type === Order::TYPE_UPGRADE && $order->surplus_amount > 0) {
-            $basis = $order->surplus_basis;
-            $timeOnly = ($basis['mode'] ?? null) === 'time';
-            $user = ($timeOnly ? User::sharedLock() : User::lockForUpdate())->findOrFail($order->user_id);
-            $ids = $order->surplus_order_ids ?? [];
-            $sources = Order::query()->useWritePdo()->where('user_id', $user->id)->where('plan_id', $user->plan_id)
-                ->where('status', Order::STATUS_COMPLETED)->whereIntegerInRaw('id', $ids)
-                ->when($timeOnly, fn ($query) => $query->sharedLock())->get();
-            if ($basis === null && $user->expired_at === null && $sources->count() === 1
-                && PlanService::getPeriodKey($sources->first()->period) === Plan::PERIOD_ONETIME) {
-                $basis = ['mode' => 'once', 'plan' => $user->plan_id, 'quota' => (int) $user->transfer_enable];
-            } elseif ($basis === null && $ids && $user->expired_at !== null) {
-                $at = (int) $order->created_at;
-                $history = $this->currentPeriodOrders($user, $at);
-                if ($history->isNotEmpty() && $history->pluck('id')->sort()->values()->all() === collect($ids)->sort()->values()->all()
-                    && $user->plan && $user->plan->updated_at <= $at) {
-                    $seconds = $user->expired_at - $history->first()->service_at;
-                    $months = $history->sum(fn ($item) => self::STR_TO_TIME[PlanService::getPeriodKey($item->period)] ?? 0);
-                    // Without the historical switch, require both possible modes to cover the original quote.
-                    $basis = ['mode' => 'period', 'plan' => $user->plan_id, 'quota' => $user->plan->transfer_enable * $months,
-                        'time_ratio' => $seconds > 0 ? min(1, max(0, $user->expired_at - $at) / $seconds) : 0];
-                }
-            }
-            if (!$basis || (int) ($basis['plan'] ?? 0) !== (int) $user->plan_id || !$ids || count($ids) !== $sources->count()
-                || ($timeOnly && (array_diff($ids, $sources->modelKeys()) || !Plan::sharedLock()->find($user->plan_id, ['id'])))) {
-                throw new ApiException(__('无法核对原套餐折抵依据，请先取消此订单，再重新下单。'));
-            }
-            if (!$timeOnly && $this->usageCredit($basis, $sources->sum(fn (Order $source) => $this->netOrderValue($source)), $user) < $order->surplus_amount) {
-                throw new ApiException(__('套餐用量已变化，原折抵金额不足。请先取消此订单，再重新下单。'));
-            }
-        }
-        $this->markProcessing($order, $order->trade_no);
+        $this->validateUpgradeCredit();
+        $this->markProcessing($this->order, $this->order->trade_no);
     }
 
     private function markProcessing(Order $order, string $reference): void
@@ -409,8 +434,8 @@ class OrderService
         // Older orders predate paid_at. updated_at may instead reflect a later commission review.
         $history = Order::query()->where('user_id', $user->id)
             ->whereIn('status', [Order::STATUS_COMPLETED, Order::STATUS_DISCOUNTED])
-            ->select(['id', 'plan_id', 'status', 'type', 'period', 'total_amount', 'balance_amount', 'surplus_amount', 'surplus_credit'])
-            ->selectRaw('COALESCE(NULLIF(paid_at, 0), created_at) AS service_at')
+            ->select(['id', 'plan_id', 'status', 'type', 'period', 'total_amount', 'balance_amount', 'surplus_amount', 'surplus_credit', 'service_expires_at'])
+            ->selectRaw('COALESCE(service_opened_at, NULLIF(paid_at, 0), created_at) AS service_at')
             ->orderBy('service_at')->orderBy('id')->cursor();
 
         $orders = collect();
@@ -433,7 +458,9 @@ class OrderService
                 $paidThrough = $at;
             }
             $orders->push($previous);
-            $paidThrough = Carbon::createFromTimestamp($paidThrough)->addMonths($months)->timestamp;
+            $paidThrough = $previous->service_expires_at !== null
+                ? (int) $previous->service_expires_at
+                : Carbon::createFromTimestamp($paidThrough)->addMonths($months)->timestamp;
         }
 
         // A later administrative grant alone cannot make an exhausted paid period refundable.
@@ -500,6 +527,7 @@ class OrderService
 
                 if ($verifiedPaymentId === null && ($callbackNo === 'manual_operation' || str_starts_with($callbackNo, 'manual:'))) {
                     PlanService::validateCheckoutCapacity($order);
+                    (new self($order))->validateUpgradeCredit();
                 }
                 if ($verifiedPaymentId !== null) {
                     if ($verifiedGross !== null && ($attempt ? $verifiedGross !== $expected : $verifiedGross < $order->total_amount)) {
@@ -533,9 +561,17 @@ class OrderService
             }
 
             if ($shouldDispatch) {
-                OrderHandleJob::dispatchSync($order->trade_no);
+                try {
+                    OrderHandleJob::dispatchSync($order->trade_no);
+                } catch (\Throwable $e) {
+                    Log::error($e);
+                }
                 if ($verifiedPaymentId !== null) {
-                    HookManager::call('payment.notify.success', $order);
+                    try {
+                        HookManager::call('payment.notify.success', $order);
+                    } catch (\Throwable $e) {
+                        Log::error($e);
+                    }
                 }
             }
         } catch (\Exception $e) {
@@ -580,12 +616,49 @@ class OrderService
             }
 
             $this->order = $cancelledOrder;
-            HookManager::call('order.cancel.after', $cancelledOrder);
+            try {
+                HookManager::call('order.cancel.after', $cancelledOrder);
+            } catch (\Throwable $e) {
+                Log::error($e);
+            }
             return true;
         } catch (\Exception $e) {
             Log::error($e);
             return false;
         }
+    }
+
+    public function confirmResetRefund(int $adminId, ?string $refundReference): void
+    {
+        DB::transaction(function () use ($adminId, $refundReference) {
+            $order = $this->lockCurrentOrderWhenStatus(Order::STATUS_PROCESSING);
+            if (!$order || $order->reset_conflict_at === null || !$order->paid_at
+                || PlanService::getPeriodKey($order->period) !== Plan::PERIOD_RESET_TRAFFIC) {
+                throw new ApiException('只有已收款且开通冲突的重置订单可以确认退款', 409);
+            }
+
+            $cashAmount = (int) $order->total_amount + (int) $order->handling_amount;
+            if ($cashAmount > 0 && $refundReference === null) {
+                throw new ApiException('请先在易支付完成原路退款，并填写退款凭证号', 422);
+            }
+            if ($cashAmount <= 0 && $refundReference !== null) {
+                throw new ApiException('该订单没有渠道实收金额，无需填写渠道退款凭证号', 422);
+            }
+            if ($order->balance_amount > 0
+                && !(new UserService())->addBalance($order->user_id, $order->balance_amount, UserBalanceLog::TYPE_REFUND, $order->trade_no)) {
+                throw new ApiException('账户余额无法退回，订单仍待处理', 409);
+            }
+
+            $order->status = Order::STATUS_CANCELLED;
+            if ($order->coupon_quota_deducted) {
+                Coupon::whereKey($order->coupon_id)->whereNotNull('limit_use')->increment('limit_use');
+                $order->coupon_quota_deducted = false;
+            }
+            $order->reset_refund_reference = $refundReference;
+            $order->reset_refund_operator_id = $adminId;
+            $order->reset_refunded_at = time();
+            $order->saveOrFail();
+        }, 3);
     }
 
     private function setSpeedLimit($speedLimit)
@@ -639,7 +712,7 @@ class OrderService
 
         if (isset(self::STR_TO_TIME[$periodKey])) {
             $months = self::STR_TO_TIME[$periodKey];
-            return Carbon::createFromTimestamp($timestamp)->addMonths($months)->timestamp;
+            return Carbon::createFromTimestamp($timestamp)->addMonthsNoOverflow($months)->timestamp;
         }
 
         throw new ApiException('无效的套餐周期');

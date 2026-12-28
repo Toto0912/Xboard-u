@@ -40,7 +40,7 @@ class BtcpayQuoteCurrencyTest extends TestCase
         $user = User::create(['email' => 'btcpay@example.test', 'password' => 'test',
             'uuid' => (string) Str::uuid(), 'token' => Str::random(32)]);
         Sanctum::actingAs($user);
-        $plan = Plan::create(['name' => 'Monthly', 'group_id' => 1, 'transfer_enable' => 5, 'capacity_limit' => null,
+        $plan = $this->createSalePlan(['name' => 'Monthly', 'group_id' => 1, 'transfer_enable' => 5, 'capacity_limit' => null,
             'show' => true, 'sell' => true, 'renew' => true, 'prices' => ['monthly' => 10]]);
         $this->order = Order::create(['user_id' => $user->id, 'plan_id' => $plan->id, 'trade_no' => 'trade-1',
             'total_amount' => 1000, 'period' => 'monthly', 'type' => Order::TYPE_NEW_PURCHASE, 'status' => Order::STATUS_PENDING]);

@@ -28,7 +28,8 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
-        Cache::put(CacheKey::get('SCHEDULE_LAST_CHECK_AT', null), time());
+        $schedule->call(fn () => Cache::put(CacheKey::get('SCHEDULE_LAST_CHECK_AT', null), time(), 180))
+            ->name('scheduler-heartbeat')->everyMinute();
         // v2board
         $schedule->command('xboard:statistics')->dailyAt('0:10')->onOneServer();
         // check

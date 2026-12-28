@@ -9,6 +9,7 @@ use App\Models\TicketMessage;
 use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use App\Services\Plugin\HookManager;
 
 class TicketService
@@ -60,8 +61,16 @@ class TicketService
         if (!$ticketMessage) {
             throw new ApiException('工单回复失败');
         }
-        HookManager::call('ticket.reply.admin.after', [$ticket, $ticketMessage]);
-        $this->sendEmailNotify($ticket, $ticketMessage);
+        try {
+            HookManager::call('ticket.reply.admin.after', [$ticket, $ticketMessage]);
+        } catch (\Throwable $e) {
+            Log::warning('Ticket reply hook failed', ['ticket_id' => $ticket->id, 'exception' => $e::class]);
+        }
+        try {
+            $this->sendEmailNotify($ticket, $ticketMessage);
+        } catch (\Throwable $e) {
+            Log::warning('Ticket reply notification failed', ['ticket_id' => $ticket->id, 'exception' => $e::class]);
+        }
     }
 
     public function createTicket($userId, $subject, $level, $message)
@@ -104,8 +113,10 @@ class TicketService
     {
         $user = User::find($ticket->user_id);
         $cacheKey = 'ticket_sendEmailNotify_' . $ticket->user_id;
-        if (!Cache::get($cacheKey)) {
-            Cache::put($cacheKey, 1, 1800);
+        if (!$user || !Cache::add($cacheKey, 1, 1800)) {
+            return;
+        }
+        try {
             SendEmailJob::dispatch([
                 'email' => $user->email,
                 'subject' => '您在' . admin_setting('app_name', 'XBoard') . '的工单得到了回复',
@@ -117,6 +128,9 @@ class TicketService
                     'content' => "主题：{$ticket->subject}\r\n回复内容：{$ticketMessage->message}"
                 ]
             ]);
+        } catch (\Throwable $e) {
+            Cache::forget($cacheKey);
+            throw $e;
         }
     }
 }

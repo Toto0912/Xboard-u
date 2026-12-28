@@ -87,8 +87,8 @@ class PlanResource extends JsonResource
         
         $replacements = [
             '{{transfer}}' => $this->resource['transfer_enable'],
-            '{{speed}}' => $this->resource['speed_limit'] === NULL ? __('No Limit') : $this->resource['speed_limit'],
-            '{{devices}}' => $this->resource['device_limit'] === NULL ? __('No Limit') : $this->resource['device_limit'],
+            '{{speed}}' => (int) $this->resource['speed_limit'] <= 0 ? __('No Limit') : $this->resource['speed_limit'],
+            '{{devices}}' => (int) $this->resource['device_limit'] <= 0 ? __('No Limit') : $this->resource['device_limit'],
             '{{reset_method}}' => $this->getResetMethodText(),
         ];
 

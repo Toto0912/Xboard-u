@@ -28,14 +28,13 @@ class CheckTicket extends Command
      */
     public function handle()
     {
-        Ticket::where('status', 0)
+        $eligible = Ticket::where('status', Ticket::STATUS_OPENING)
             ->where('updated_at', '<=', time() - 24 * 3600)
             ->where('reply_status', Ticket::REPLY_STATUS_REPLIED)
-            ->lazyById(200)
-            ->each(function ($ticket) {
-                if ($ticket->user_id === $ticket->last_reply_user_id) return;
-                $ticket->status = Ticket::STATUS_CLOSED;
-                $ticket->save();
-            });
+            ->whereColumn('user_id', '!=', 'last_reply_user_id');
+
+        foreach ((clone $eligible)->select('id')->lazyById(200) as $ticket) {
+            (clone $eligible)->whereKey($ticket->id)->update(['status' => Ticket::STATUS_CLOSED]);
+        }
     }
 }

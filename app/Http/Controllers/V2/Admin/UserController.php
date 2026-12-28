@@ -8,11 +8,13 @@ use App\Http\Requests\Admin\UserGenerate;
 use App\Http\Requests\Admin\UserSendMail;
 use App\Http\Requests\Admin\UserUpdate;
 use App\Jobs\SendEmailJob;
+use App\Jobs\SyncUserGroupJob;
 use App\Models\Plan;
 use App\Models\User;
 use App\Models\UserBalanceLog;
 use App\Models\CommissionBalanceLog;
 use App\Services\AuthService;
+use App\Services\AccountLifecycleService;
 use App\Services\NodeSyncService;
 use App\Services\Plugin\HookManager;
 use App\Services\UserService;
@@ -31,6 +33,7 @@ class UserController extends Controller
 
     public function resetSecret(Request $request)
     {
+        $request->validate(['id' => 'required|integer|min:1']);
         $user = User::find($request->input('id'));
         if (!$user)
             return $this->fail([400202, '用户不存在']);
@@ -202,11 +205,16 @@ class UserController extends Controller
         $request->validate([
             'scope' => 'sometimes|required|in:selected,filtered,all',
         ]);
+        if (!$request->has('scope')) {
+            if ($request->has('user_ids') === $request->has('filter')) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['scope' => '请明确指定操作范围']);
+            }
+            $request->merge(['scope' => $request->has('user_ids') ? 'selected' : 'filtered']);
+        }
         $target = $this->resolveScope($request);
-        if ($target['scope'] === 'all' && !$request->has('scope') && $request->has('user_ids')) {
-            $target['scope'] = 'selected';
-        } elseif ($target['scope'] === 'all' && !$request->has('scope') && $request->has('filter')) {
-            $target['scope'] = 'filtered';
+        if (($target['scope'] !== 'selected' && !empty($request->input('user_ids')))
+            || ($target['scope'] !== 'filtered' && !empty($request->input('filter')))) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['scope' => '操作范围与目标参数不一致']);
         }
         if ($target['scope'] === 'selected') {
             $request->validate(['user_ids' => 'required|array|min:1', 'user_ids.*' => 'required|integer|min:1']);
@@ -226,6 +234,7 @@ class UserController extends Controller
     // Fetch paginated user list (filters + sorting).
     public function fetch(Request $request)
     {
+        $request->validate(['current' => 'sometimes|integer|min:1', 'pageSize' => 'sometimes|integer|min:1|max:500']);
         $current = $request->input('current', 1);
         $pageSize = $request->input('pageSize', 10);
 
@@ -262,11 +271,14 @@ class UserController extends Controller
     public function getUserInfoById(Request $request)
     {
         $request->validate([
-            'id' => 'required|numeric'
+            'id' => 'required|integer|min:1'
         ], [
             'id.required' => '用户ID不能为空'
         ]);
-        $user = User::find($request->input('id'))->load('invite_user');
+        $user = User::with('invite_user')->find($request->input('id'));
+        if (!$user) {
+            return $this->fail([400202, '用户不存在']);
+        }
         $user = HookManager::filter('admin.user.detail', $user, $request);
         return $this->success($user);
     }
@@ -307,10 +319,12 @@ class UserController extends Controller
     public function update(UserUpdate $request)
     {
         try {
-            if ($request->hasAny(['password', 'invite_user_email', 'balance', 'expected_balance', 'expected_commission_balance'])) {
-                return DB::transaction(fn () => $this->updateUser($request, true), 3);
-            }
-            return $this->updateUser($request);
+            return DB::transaction(function () use ($request) {
+                $lifecycle = app(AccountLifecycleService::class);
+                $lifecycle->lock();
+                $lifecycle->assertActorActive($request->user()?->id);
+                return $this->updateUser($request, true);
+            }, 3);
         } catch (ApiException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -322,6 +336,7 @@ class UserController extends Controller
     private function updateUser(UserUpdate $request, bool $lockUser = false)
     {
         $params = $request->validated();
+        unset($params['balance_reason']);
 
         $query = User::query()->useWritePdo();
         if ($lockUser) {
@@ -340,7 +355,7 @@ class UserController extends Controller
             unset($params[$expected]);
         }
         if (isset($params['email'])) {
-            $existingUser = User::byEmail($params['email'])->first();
+            $existingUser = User::byEmail($params['email'])->useWritePdo()->first();
             if ($existingUser && $existingUser->id !== $user->id) {
                 return $this->fail([400201, '邮箱已被使用']);
             }
@@ -354,7 +369,7 @@ class UserController extends Controller
         }
         // 处理订阅计划
         if (isset($params['plan_id'])) {
-            $plan = Plan::query()->useWritePdo()->find($params['plan_id']);
+            $plan = Plan::query()->useWritePdo()->sharedLock()->find($params['plan_id']);
             if (!$plan) {
                 return $this->fail([400202, '订阅计划不存在']);
             }
@@ -384,7 +399,7 @@ class UserController extends Controller
         }
 
         $params = HookManager::filter('admin.user.update.params', $params, $request, $user);
-        if (!$lockUser && (array_key_exists('invite_user_id', $params) || isset($params['password']) || array_key_exists('balance', $params) || array_key_exists('commission_balance', $params))) {
+        if (!$lockUser && (array_key_exists('invite_user_id', $params) || isset($params['password']) || array_key_exists('balance', $params) || array_key_exists('commission_balance', $params) || array_key_exists('banned', $params) || array_key_exists('is_admin', $params) || array_key_exists('is_staff', $params))) {
             // A plugin can add an inviter to an otherwise ordinary edit.
             return DB::transaction(function () use ($user, $params, $request) {
                 $lockedUser = User::lockForUpdate()->findOrFail($user->id);
@@ -399,11 +414,6 @@ class UserController extends Controller
         if (array_key_exists('invite_user_id', $params)) {
             $this->validateInviter($user, $params['invite_user_id']);
         }
-        if (isset($params['banned']) && (int) $params['banned'] === 1) {
-            $authService = new AuthService($user);
-            $authService->removeAllSessions();
-        }
-
         HookManager::call('admin.user.update.before', [
             'user' => $user,
             'params' => $params,
@@ -414,13 +424,30 @@ class UserController extends Controller
         $commissionBalanceBefore = (int) $user->commission_balance;
         $user->fill($params);
         $balanceChanged = $user->isDirty('balance');
+        if ($balanceChanged && ((int) $user->balance < 0 || (int) $user->balance > UserBalanceLog::MAX_BALANCE)) {
+            throw new ApiException('余额超出允许范围');
+        }
         $commissionBalanceChanged = $user->isDirty('commission_balance');
-        $revokeSessions = $user->isDirty('password');
+        if ($commissionBalanceChanged && ((int) $user->commission_balance < 0 || (int) $user->commission_balance > UserBalanceLog::MAX_BALANCE)) {
+            throw new ApiException('佣金余额超出允许范围');
+        }
+        if (($user->isDirty('banned') && $user->banned)
+            || ($user->isDirty('is_admin') && !$user->is_admin)) {
+            app(AccountLifecycleService::class)->assertCanDisableAdmins([$user->id], $request->user()?->id);
+        }
+        $revokeSessions = $user->isDirty(['email', 'password', 'is_admin', 'is_staff']) || (isset($params['banned']) && (int) $params['banned'] === 1);
+        $changes = array_keys($user->getDirty());
         if (!$user->save()) {
             throw new \RuntimeException('User update failed');
         }
         if ($balanceChanged) {
-            UserBalanceLog::record($user, (int) $user->balance - $balanceBefore, UserBalanceLog::TYPE_ADMIN_ADJUSTMENT);
+            UserBalanceLog::record(
+                $user,
+                (int) $user->balance - $balanceBefore,
+                UserBalanceLog::TYPE_ADMIN_ADJUSTMENT,
+                operatorId: $request->user()?->id,
+                reason: $request->validated('balance_reason')
+            );
         }
         if ($commissionBalanceChanged) {
             CommissionBalanceLog::record($user, (int) $user->commission_balance - $commissionBalanceBefore, CommissionBalanceLog::TYPE_ADMIN_ADJUSTMENT, null, '管理员调整佣金余额');
@@ -429,6 +456,7 @@ class UserController extends Controller
             (new AuthService($user))->removeAllSessions();
         }
 
+        $request->attributes->set('lifecycle_audit_changes', $changes);
         HookManager::call('admin.user.update.after', [
             'user' => $user->refresh(),
             'params' => $params,
@@ -441,9 +469,12 @@ class UserController extends Controller
     // Export users to CSV.
     public function dumpCSV(Request $request)
     {
+        $request->validate(['spreadsheet_safe' => 'sometimes|boolean']);
+        $spreadsheetSafe = $request->boolean('spreadsheet_safe');
         gc_enable(); // 启用垃圾回收
 
-        $scopeInfo = $this->resolveScope($request);
+        $scopeInfo = $request->hasAny(['scope', 'user_ids', 'filter'])
+            ? $this->resolveBulkWriteScope($request) : $this->resolveScope($request);
         $scope = $scopeInfo['scope'];
         $userIds = $scopeInfo['user_ids'];
 
@@ -456,8 +487,8 @@ class UserController extends Controller
         // 优化查询：使用with预加载plan关系，避免N+1问题
         $query = User::query()
             ->with('plan:id,name')
-            ->orderBy('id', 'asc')
             ->select([
+                'id',
                 'email',
                 'balance',
                 'commission_balance',
@@ -475,9 +506,10 @@ class UserController extends Controller
             $this->applyFiltersAndSorts($request, $query);
         } // all: ignore filter/sort
 
+        $query->orderBy('id', 'asc');
         $filename = 'users_' . date('Y-m-d_His') . '.csv';
 
-        return response()->streamDownload(function () use ($query) {
+        return response()->streamDownload(function () use ($query, $spreadsheetSafe) {
             // 打开输出流
             $output = fopen('php://output', 'w');
 
@@ -497,7 +529,7 @@ class UserController extends Controller
             ]);
 
             // 分批处理数据以减少内存使用
-            $query->chunk(500, function ($users) use ($output) {
+            $query->chunk(500, function ($users) use ($output, $spreadsheetSafe) {
                 foreach ($users as $user) {
                     try {
                         $row = [
@@ -506,10 +538,15 @@ class UserController extends Controller
                             number_format($user->commission_balance / 100, 2),
                             Helper::trafficConvert($user->transfer_enable),
                             Helper::trafficConvert($user->transfer_enable - ($user->u + $user->d)),
-                            $user->expired_at ? date('Y-m-d H:i:s', $user->expired_at) : '长期有效',
+                            $user->plan_id === null ? '无订阅' : ($user->expired_at === null ? '长期有效' : ($user->expired_at == 0 ? '已到期' : date('Y-m-d H:i:s', $user->expired_at))),
                             $user->plan ? $user->plan->name : '无订阅',
                             Helper::getSubscribeUrl($user->token)
                         ];
+                        if ($spreadsheetSafe) {
+                            foreach ([0, 6, 7] as $index) {
+                                if (preg_match('/^[\s]*[=+\-@]/u', (string) $row[$index])) $row[$index] = "'" . $row[$index];
+                            }
+                        }
                         fputcsv($output, $row);
                     } catch (\Exception $e) {
                         Log::error('CSV导出错误: ' . $e->getMessage(), [
@@ -533,6 +570,10 @@ class UserController extends Controller
 
     public function generate(UserGenerate $request)
     {
+        $planId = $this->generationPlanId($request);
+        if ($planId !== null && (int) $planId !== 0 && !Plan::query()->useWritePdo()->whereKey($planId)->exists()) {
+            return $this->fail([400202, '订阅计划不存在']);
+        }
         if ($request->input('generate_count')) {
             return $this->multiGenerate($request);
         }
@@ -545,19 +586,45 @@ class UserController extends Controller
                 return $this->fail([400201, '邮箱已存在于系统中']);
             }
 
+            $password = $this->generationPassword($request, $email);
             $userService = app(UserService::class);
             $user = $userService->createAndSaveUser([
                 'email' => $email,
-                'password' => $request->input('password') ?? $email,
-                'plan_id' => $request->input('plan_id'),
-                'expired_at' => $request->input('expired_at'),
+                'password' => $password,
+                'plan_id' => $planId,
+                'expired_at' => $this->generationExpiredAt($request),
+                'require_trial' => $request->input('plan_mode') === 'trial',
             ]);
 
             if (!$user) {
                 return $this->fail([500, '生成失败']);
             }
-            return $this->success(true);
+            $request->attributes->set('lifecycle_audit_targets', [$user->id]);
+            return $request->filled('password_mode')
+                ? $this->success($this->generatedUserRow($user, $password))->header('Cache-Control', 'no-store')
+                : $this->success(true);
         }
+    }
+
+    private function generationPassword(Request $request, string $email): string
+    {
+        if ($request->input('password_mode') !== 'random') return $request->input('password') ?? $email;
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+        $password = '';
+        for ($i = 0; $i < 20; $i++) $password .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        return $password;
+    }
+
+    private function generationPlanId(Request $request): ?int
+    {
+        if ($request->input('plan_mode') === 'none') return 0;
+        if ($request->input('plan_mode') === 'trial') return null;
+        return $request->input('plan_id') === null ? null : (int) $request->input('plan_id');
+    }
+
+    private function generationExpiredAt(Request $request): ?int
+    {
+        return $request->input('plan_mode') === 'none' ? null : $request->input('expired_at');
     }
 
     private function saveGeneratedUsers(array $usersData): array
@@ -583,9 +650,10 @@ class UserController extends Controller
             $email = User::normalizeEmail("{$local}@{$suffix}");
             $usersData[] = [
                 'email' => $email,
-                'password' => $request->input('password') ?? $email,
-                'plan_id' => $request->input('plan_id'),
-                'expired_at' => $request->input('expired_at'),
+                'password' => $this->generationPassword($request, $email),
+                'plan_id' => $this->generationPlanId($request),
+                'expired_at' => $this->generationExpiredAt($request),
+                'require_trial' => $request->input('plan_mode') === 'trial',
             ];
         }
 
@@ -601,27 +669,28 @@ class UserController extends Controller
 
         try {
             $users = $this->saveGeneratedUsers($usersData);
+        } catch (ApiException $e) {
+            throw $e;
         } catch (\Exception $e) {
             return $this->fail([500, '生成失败']);
         }
 
+        $request->attributes->set('lifecycle_audit_targets', array_map(fn ($user) => $user->id, $users));
+        $passwords = array_column($usersData, 'password', 'email');
         // 判断是否导出 CSV
         if ($request->input('download_csv')) {
             $headers = [
+                'Cache-Control' => 'no-store',
                 'Content-Type' => 'text/csv',
                 'Content-Disposition' => 'attachment; filename="users.csv"',
             ];
-            $callback = function () use ($users, $request) {
+            $callback = function () use ($users, $passwords) {
                 $handle = fopen('php://output', 'w');
                 fputcsv($handle, ['账号', '密码', '过期时间', 'UUID', '创建时间', '订阅地址']);
-                foreach (array_chunk($users, 100) as $batch) {
-                    $ids = array_map(fn (User $user) => $user->getKey(), $batch);
-                    $fresh = User::query()->useWritePdo()->findOrFail($ids)->keyBy('id');
-                    foreach ($ids as $id) {
-                        $row = $this->generatedUserRow($fresh->get($id), $request);
-                        fputcsv($handle, [$row['email'], $row['password'], $row['expired_at'],
-                            $row['uuid'], $row['created_at'], $row['subscribe_url']]);
-                    }
+                foreach ($users as $user) {
+                    $row = $this->generatedUserRow($user, $passwords[$user->email]);
+                    fputcsv($handle, [$row['email'], $row['password'], $row['expired_at'],
+                        $row['uuid'], $row['created_at'], $row['subscribe_url']]);
                 }
                 fclose($handle);
             };
@@ -631,15 +700,15 @@ class UserController extends Controller
         return response()->json([
             'code' => 0,
             'message' => '批量生成成功',
-            'data' => array_map(fn (User $user) => $this->generatedUserRow($user, $request), $users),
-        ]);
+            'data' => array_map(fn (User $user) => $this->generatedUserRow($user, $passwords[$user->email]), $users),
+        ])->header('Cache-Control', 'no-store');
     }
 
-    private function generatedUserRow(User $user, Request $request): array
+    private function generatedUserRow(User $user, string $password): array
     {
         return [
             'email' => $user->email,
-            'password' => $request->input('password') ?? $user->email,
+            'password' => $password,
             'expired_at' => $user->expired_at === null ? '长期有效' : date('Y-m-d H:i:s', $user->expired_at),
             'uuid' => $user->uuid,
             'created_at' => date('Y-m-d H:i:s', $user->created_at),
@@ -717,6 +786,16 @@ class UserController extends Controller
 
     public function ban(Request $request)
     {
+        return $this->setBanState($request, true);
+    }
+
+    public function unban(Request $request)
+    {
+        return $this->setBanState($request, false);
+    }
+
+    private function setBanState(Request $request, bool $ban)
+    {
         $scopeInfo = $this->resolveBulkWriteScope($request);
         $scope = $scopeInfo['scope'];
         $userIds = $scopeInfo['user_ids'];
@@ -739,17 +818,28 @@ class UserController extends Controller
         } // all: ignore filter/sort
 
         $affectedUsers = collect();
+        $matched = 0;
+        $changed = 0;
 
         try {
-            DB::transaction(function () use ($builder, &$affectedUsers): void {
-                $affectedUsers = (clone $builder)->reorder()->lockForUpdate()->get(['id', 'group_id']);
+            DB::transaction(function () use ($builder, $request, $ban, &$affectedUsers, &$matched, &$changed): void {
+                $lifecycle = app(AccountLifecycleService::class);
+                $lifecycle->lock();
+                $lifecycle->assertActorActive($request->user()?->id);
+                $all = (clone $builder)->reorder()->lockForUpdate()->get(['id', 'group_id', 'banned']);
+                $matched = $all->count();
+                if ($ban) $lifecycle->assertCanDisableAdmins($all->pluck('id')->all(), $request->user()?->id);
+                $changed = $all->filter(fn ($user) => $user->banned !== $ban)->count();
+                $affectedUsers = $ban ? $all : $all->filter(fn ($user) => $user->banned);
                 $ids = $affectedUsers->pluck('id');
                 foreach ($ids->chunk(500) as $chunk) {
-                    User::whereKey($chunk->all())->update(['banned' => 1]);
-                    \Laravel\Sanctum\PersonalAccessToken::where('tokenable_type', (new User())->getMorphClass())
+                    User::whereKey($chunk->all())->update(['banned' => $ban]);
+                    if ($ban) \Laravel\Sanctum\PersonalAccessToken::where('tokenable_type', (new User())->getMorphClass())
                         ->whereIn('tokenable_id', $chunk)->delete();
                 }
-            });
+            }, 3);
+        } catch (ApiException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error($e);
             return $this->fail([500, '处理失败']);
@@ -759,46 +849,31 @@ class UserController extends Controller
             if (!$groupId) {
                 continue;
             }
-            NodeSyncService::notifyUsersRemovedFromGroup($users->pluck('id')->all(), (int) $groupId);
+            try {
+                NodeSyncService::notifyUsersRemovedFromGroup($users->pluck('id')->all(), (int) $groupId, true);
+            } catch (\Throwable $e) {
+                Log::warning('Bulk ban node notification failed; scheduling retry', ['group_id' => $groupId, 'error' => $e->getMessage()]);
+                foreach ($users->pluck('id')->chunk(500) as $chunk) {
+                    try {
+                        SyncUserGroupJob::dispatch($chunk->values()->all(), (int) $groupId);
+                    } catch (\Throwable $queueError) {
+                        Log::error('Bulk ban node retry could not be queued', ['group_id' => $groupId, 'error' => $queueError->getMessage()]);
+                    }
+                }
+            }
         }
 
-        return $this->success(true);
+        $request->attributes->set('lifecycle_audit_targets', $affectedUsers->pluck('id')->all());
+        $request->attributes->set('lifecycle_audit_counts', ['matched' => $matched, 'changed' => $changed, 'skipped' => $matched - $changed]);
+        return $ban ? $this->success(true) : $this->success([
+            'matched' => $matched, 'changed' => $changed, 'skipped' => $matched - $changed,
+        ]);
     }
 
-    // Delete user and related data.
     public function destroy(Request $request)
     {
-        $request->validate([
-            'id' => 'required|exists:App\Models\User,id'
-        ], [
-            'id.required' => '用户ID不能为空',
-            'id.exists' => '用户不存在'
-        ]);
-        $user = User::find($request->input('id'));
-        HookManager::call('admin.user.destroy.before', [
-            'user' => $user,
-            'request' => $request,
-        ]);
-
-        try {
-            DB::beginTransaction();
-            $user->orders()->delete();
-            $user->codes()->delete();
-            $user->stat()->delete();
-            $user->tickets()->delete();
-            $user->delete();
-            DB::commit();
-
-            HookManager::call('admin.user.destroy.after', [
-                'user' => $user,
-                'request' => $request,
-            ]);
-
-            return $this->success(true);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error($e);
-            return $this->fail([500, '删除失败']);
-        }
+        $request->validate(['id' => 'required|integer|min:1']);
+        app(AccountLifecycleService::class)->deleteEmptyUser((int) $request->input('id'), $request);
+        return $this->success(true);
     }
 }

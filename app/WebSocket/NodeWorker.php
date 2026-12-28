@@ -21,6 +21,12 @@ class NodeWorker
     private const PING_INTERVAL = 55;
     public const CONNECTION_TTL = 3 * self::PING_INTERVAL;
 
+    // Handoff locks only guard short critical sections. Keeping them shorter
+    // than CONNECTION_TTL bounds recovery after a crashed worker while the
+    // owner keys still expire with the connection.
+    private const CHANGE_LOCK_TTL = 15;
+    private const CHANGE_LOCK_WAIT = 3;
+
     public const HEARTBEAT_CACHE_KEY = 'ws_server:heartbeat';
     private const HEARTBEAT_INTERVAL = 10;
     private const HEARTBEAT_TTL = 30;
@@ -273,7 +279,7 @@ class NodeWorker
                 $this->revokeMachine($previous);
             }
         }
-        $nodes = Cache::lock("machine_ws_change:{$machineId}", self::CONNECTION_TTL)->block(1, function () use ($conn, $machine, $machineId) {
+        $nodes = Cache::lock("machine_ws_change:{$machineId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, function () use ($conn, $machine, $machineId) {
             $nodes = ServerService::getMachineNodes($machine);
             Cache::put("machine_ws_owner:{$machineId}", $conn->wsOwner, self::CONNECTION_TTL);
             NodeRegistry::addMachine($machineId, $conn);
@@ -332,7 +338,7 @@ class NodeWorker
                 return;
             }
             if ($event === 'pong') {
-                $current = Cache::lock("machine_ws_change:{$conn->machineId}", self::CONNECTION_TTL)->block(1, static function () use ($conn) {
+                $current = Cache::lock("machine_ws_change:{$conn->machineId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, static function () use ($conn) {
                     $key = "machine_ws_owner:{$conn->machineId}";
                     if (Cache::get($key) !== $conn->wsOwner) return false;
                     Cache::put($key, $conn->wsOwner, self::CONNECTION_TTL);
@@ -391,7 +397,7 @@ class NodeWorker
 
     private function claimNode(TcpConnection $conn, int $nodeId): void
     {
-        Cache::lock("node_ws_change:{$nodeId}", self::CONNECTION_TTL)->block(1, static function () use ($conn, $nodeId) {
+        Cache::lock("node_ws_change:{$nodeId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, static function () use ($conn, $nodeId) {
             Cache::put("node_ws_alive:{$nodeId}", $conn->wsOwner, self::CONNECTION_TTL);
             app(DeviceStateService::class)->clearAllNodeDevices($nodeId);
         });
@@ -400,7 +406,7 @@ class NodeWorker
     private function releaseNode(TcpConnection $conn, int $nodeId): void
     {
         try {
-            Cache::lock("node_ws_change:{$nodeId}", self::CONNECTION_TTL)->block(1, static function () use ($conn, $nodeId) {
+            Cache::lock("node_ws_change:{$nodeId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, static function () use ($conn, $nodeId) {
                 $key = "node_ws_alive:{$nodeId}";
                 if (Cache::get($key) !== $conn->wsOwner) return;
                 Cache::forget($key);
@@ -423,7 +429,7 @@ class NodeWorker
         }
         // A connection on another worker may already own this node. Serialize its
         // handoff with reports so a late snapshot cannot erase the new owner's devices.
-        $reauthenticate = Cache::lock("node_ws_change:{$nodeId}", self::CONNECTION_TTL)->block(1, function () use ($conn, $nodeId, $event, $data) {
+        $reauthenticate = Cache::lock("node_ws_change:{$nodeId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, function () use ($conn, $nodeId, $event, $data) {
             $owner = Cache::get("node_ws_alive:{$nodeId}");
             if ($owner !== $conn->wsOwner) {
                 return empty($conn->machineId) && $event === 'pong';
@@ -440,9 +446,9 @@ class NodeWorker
     private function recoverMachineNode(TcpConnection $conn, int $nodeId): void
     {
         $machineId = $conn->machineId;
-        Cache::lock("machine_ws_change:{$machineId}", self::CONNECTION_TTL)->block(1, function () use ($conn, $nodeId, $machineId) {
+        Cache::lock("machine_ws_change:{$machineId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, function () use ($conn, $nodeId, $machineId) {
             if (Cache::get("machine_ws_owner:{$machineId}") !== $conn->wsOwner) return;
-            Cache::lock("node_ws_change:{$nodeId}", self::CONNECTION_TTL)->block(1, function () use ($conn, $nodeId, $machineId) {
+            Cache::lock("node_ws_change:{$nodeId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, function () use ($conn, $nodeId, $machineId) {
                 $key = "node_ws_alive:{$nodeId}";
                 if (Cache::has($key) || NodeRegistry::get($nodeId) !== $conn) return;
                 $token = ServerMachine::query()->useWritePdo()->whereKey($machineId)->where('is_active', true)->value('token');
@@ -582,7 +588,7 @@ class NodeWorker
     {
         $conn = NodeRegistry::getMachine($machineId);
         if (!$conn) return;
-        $added = Cache::lock("machine_ws_change:{$machineId}", self::CONNECTION_TTL)->block(1, function () use ($machineId, $conn) {
+        $added = Cache::lock("machine_ws_change:{$machineId}", self::CHANGE_LOCK_TTL)->block(self::CHANGE_LOCK_WAIT, function () use ($machineId, $conn) {
             if (Cache::get("machine_ws_owner:{$machineId}") !== $conn->wsOwner) return [];
             return $this->refreshOwnedMachine($machineId, $conn);
         });

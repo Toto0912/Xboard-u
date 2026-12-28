@@ -1,4 +1,6 @@
 {
+    "No purchasable subscription period is configured": "Не настроен доступный для покупки период подписки",
+    "Subscription plan has no valid server group": "Для тарифа не настроена действующая группа серверов",
     "Article does not exist": "Статья не существует",
     "Cancel failed": "Ошибка отмены",
     "Close failed": "Ошибка закрытия",

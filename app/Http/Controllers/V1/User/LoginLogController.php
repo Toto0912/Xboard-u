@@ -25,6 +25,14 @@ class LoginLogController extends Controller
                 (int) ($params['current'] ?? 1)
             );
 
-        return response()->json(['data' => $page->items(), 'total' => $page->total()]);
+        // Retain the legacy web/app enum for existing user clients; expose the actual detection separately.
+        $records = $page->getCollection()->map(function (UserLoginLog $record) {
+            $record->setAttribute('detected_client_type', $record->client_type);
+            if ($record->client_type === 'unknown') {
+                $record->client_type = 'app';
+            }
+            return $record;
+        });
+        return response()->json(['data' => $records->all(), 'total' => $page->total()]);
     }
 }

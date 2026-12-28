@@ -66,21 +66,11 @@ class WithdrawalController extends Controller
             'idempotency_key' => 'required|string|max:100',
         ]);
 
-        if ((int) admin_setting('withdraw_close_enable', 0)) {
-            return $this->error('WITHDRAW_DISABLED', '当前已暂停佣金提现');
-        }
-        $methods = admin_setting('commission_withdraw_method', \App\Utils\Dict::WITHDRAW_METHOD_WHITELIST_DEFAULT);
-        if (!is_array($methods) || !in_array($request->input('withdraw_method'), $methods, true)) {
-            return $this->error('WITHDRAW_METHOD_UNSUPPORTED', '不支持该提现方式');
-        }
-
         $amount = (int) $request->input('amount');
+        $account = trim($request->input('withdraw_account'));
         $limit = (int) round((float) admin_setting('commission_withdraw_limit', 100) * 100);
-        if ($amount < $limit) {
-            return $this->error('WITHDRAW_AMOUNT_BELOW_LIMIT', '未达到最低提现金额', 422, ['minimum_amount' => $limit]);
-        }
 
-        $withdrawal = DB::transaction(function () use ($request, $amount, $limit) {
+        $withdrawal = DB::transaction(function () use ($request, $amount, $account, $limit) {
             $user = User::query()->lockForUpdate()->find($request->user()->id);
             if (!$user) {
                 return 'missing_user';
@@ -92,8 +82,19 @@ class WithdrawalController extends Controller
             if ($existing) {
                 $samePayload = (int) $existing->amount === $amount
                     && $existing->withdraw_method === $request->input('withdraw_method')
-                    && hash_equals($existing->withdraw_account, $request->input('withdraw_account'));
+                    && hash_equals($existing->withdraw_account, $account);
                 return $samePayload ? $existing : 'idempotency_conflict';
+            }
+
+            if ((int) admin_setting('withdraw_close_enable', 0)) {
+                return $this->error('WITHDRAW_DISABLED', '当前已暂停佣金提现');
+            }
+            $methods = admin_setting('commission_withdraw_method', \App\Utils\Dict::WITHDRAW_METHOD_WHITELIST_DEFAULT);
+            if (!is_array($methods) || !in_array($request->input('withdraw_method'), $methods, true)) {
+                return $this->error('WITHDRAW_METHOD_UNSUPPORTED', '不支持该提现方式');
+            }
+            if ($amount < $limit) {
+                return $this->error('WITHDRAW_AMOUNT_BELOW_LIMIT', '未达到最低提现金额', 422, ['minimum_amount' => $limit]);
             }
 
             $balance = (int) $user->commission_balance;
@@ -102,12 +103,14 @@ class WithdrawalController extends Controller
             }
 
             $user->commission_balance = $balance - $amount;
-            $user->save();
+            if (!$user->save()) {
+                throw new \RuntimeException('Could not update withdrawal balance');
+            }
             $withdrawal = Withdrawal::create([
                 'user_id' => $user->id,
                 'amount' => $amount,
                 'withdraw_method' => $request->input('withdraw_method'),
-                'withdraw_account' => trim($request->input('withdraw_account')),
+                'withdraw_account' => $account,
                 'status' => Withdrawal::STATUS_PENDING_REVIEW,
                 'idempotency_key' => $request->input('idempotency_key'),
                 'created_at' => time(),
@@ -125,8 +128,11 @@ class WithdrawalController extends Controller
                 'created_at' => time(),
             ]);
             return $withdrawal;
-        });
+        }, 3);
 
+        if ($withdrawal instanceof \Illuminate\Http\JsonResponse) {
+            return $withdrawal;
+        }
         if ($withdrawal === 'missing_user') {
             return $this->error('WITHDRAWAL_NOT_FOUND', '用户不存在', 404);
         }
@@ -137,7 +143,7 @@ class WithdrawalController extends Controller
             return $this->error('IDEMPOTENCY_CONFLICT', '重复提交参数不一致', 409);
         }
 
-        $user = User::find($request->user()->id);
+        $user = User::query()->useWritePdo()->find($request->user()->id);
         $data = $this->present($withdrawal);
         $data['available_commission'] = (int) ($user?->commission_balance ?? 0);
         return $this->success($data, [200, $withdrawal->wasRecentlyCreated ? '提现申请已提交' : '已返回原申请']);
@@ -153,17 +159,26 @@ class WithdrawalController extends Controller
             if ($withdrawal->status !== Withdrawal::STATUS_PENDING_REVIEW) return 'conflict';
             $user = User::whereKey($withdrawal->user_id)->lockForUpdate()->first();
             if (!$user) return 'missing';
-            $user->commission_balance = (int) $user->commission_balance + (int) $withdrawal->amount;
-            $user->save();
+            $newBalance = (int) $user->commission_balance + (int) $withdrawal->amount;
+            if ($newBalance > \App\Models\UserBalanceLog::MAX_BALANCE) {
+                return 'balance_limit';
+            }
+            $user->commission_balance = $newBalance;
+            if (!$user->save()) {
+                throw new \RuntimeException('Could not update withdrawal balance');
+            }
             CommissionBalanceLog::record($user, (int) $withdrawal->amount, CommissionBalanceLog::TYPE_WITHDRAWAL_RETURN, (string) $withdrawal->id, '取消提现，佣金退回');
             $withdrawal->status = Withdrawal::STATUS_CANCELLED;
             $withdrawal->updated_at = time();
-            $withdrawal->save();
+            if (!$withdrawal->save()) {
+                throw new \RuntimeException('Could not cancel withdrawal');
+            }
             $this->addEvent($withdrawal, 'cancelled', Withdrawal::STATUS_CANCELLED, '申请已取消', '用户取消了申请，佣金已退回', 'user', $user->id);
             return ['withdrawal' => $withdrawal, 'balance' => (int) $user->commission_balance];
         });
         if ($result === 'missing') return $this->error('WITHDRAWAL_NOT_FOUND', '提现申请不存在', 404);
         if ($result === 'conflict') return $this->error('WITHDRAWAL_STATE_CONFLICT', '当前状态不能取消', 409);
+        if ($result === 'balance_limit') return $this->error('COMMISSION_BALANCE_LIMIT', '佣金余额超出上限，申请保持待审核', 409);
         return $this->success([
             'id' => $result['withdrawal']->id,
             'status' => $result['withdrawal']->status,

@@ -26,7 +26,7 @@ class PlanCapacityTest extends TestCase
 
     private function plan(?int $capacity = 1): Plan
     {
-        return Plan::create(['name' => 'capacity', 'group_id' => 1, 'transfer_enable' => 100,
+        return $this->createSalePlan(['name' => 'capacity', 'group_id' => 1, 'transfer_enable' => 100,
             'prices' => ['monthly' => 5, 'onetime' => 5, 'reset_traffic' => 1],
             'show' => true, 'sell' => true, 'renew' => true, 'capacity_limit' => $capacity]);
     }

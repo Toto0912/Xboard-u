@@ -26,7 +26,7 @@ class InviteAndOrderSearchTest extends TestCase
 
     private function plan(): Plan
     {
-        return Plan::create(['name' => 'fixture', 'group_id' => 1, 'transfer_enable' => 10,
+        return $this->createSalePlan(['name' => 'fixture', 'group_id' => 1, 'transfer_enable' => 10,
             'prices' => ['monthly' => 1.05], 'renew' => true, 'show' => true, 'sell' => true]);
     }
 
@@ -47,6 +47,20 @@ class InviteAndOrderSearchTest extends TestCase
     private function aged(Order $order, int $status): void
     {
         DB::table('v2_order')->where('id', $order->id)->update(['status' => $status, 'updated_at' => time()-4*86400]);
+    }
+
+    public function test_invite_creation_honors_limit_and_does_not_count_consumed_codes(): void
+    {
+        admin_setting(['invite_gen_limit' => 1]);
+        $user = $this->user();
+        Sanctum::actingAs($user);
+        $url = '/api/v1/user/invite/save';
+
+        $this->getJson($url)->assertOk();
+        $this->getJson($url)->assertStatus(400);
+        \App\Models\InviteCode::where('user_id', $user->id)->update(['status' => 1]);
+        $this->getJson($url)->assertOk();
+        $this->assertSame(1, \App\Models\InviteCode::where('user_id', $user->id)->where('status', 0)->count());
     }
 
     public function test_invite_percent_pending_and_wallet_agree_for_inherited_zero_and_custom_commission(): void

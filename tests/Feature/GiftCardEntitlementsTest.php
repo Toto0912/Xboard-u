@@ -61,6 +61,34 @@ class GiftCardEntitlementsTest extends TestCase
         $this->assertDatabaseCount('v2_gift_card_usage', 0);
     }
 
+    public function test_code_save_failure_rolls_back_award_and_inventory(): void
+    {
+        $user = $this->member();
+        $card = $this->gift(['balance' => 250]);
+        GiftCardCode::updating(static fn (GiftCardCode $code) => $code->id !== $card->id);
+        Sanctum::actingAs($user);
+
+        $this->postJson(self::URL.'redeem', ['code' => $card->code])->assertStatus(400);
+        $this->assertSame(0, (int) $user->fresh()->balance);
+        $this->assertSame(0, (int) $card->fresh()->usage_count);
+        $this->assertDatabaseCount('v2_gift_card_usage', 0);
+        $this->assertDatabaseCount('v2_user_balance_log', 0);
+    }
+
+    public function test_traffic_overflow_rolls_back_mixed_reward(): void
+    {
+        $plan = $this->plan(2);
+        $user = $this->member(['plan_id' => $plan->id, 'transfer_enable' => PHP_INT_MAX]);
+        $card = $this->gift(['transfer_enable' => 1, 'balance' => 250]);
+        Sanctum::actingAs($user);
+
+        $this->postJson(self::URL.'redeem', ['code' => $card->code])->assertStatus(400);
+        $this->assertSame(PHP_INT_MAX, (int) $user->fresh()->transfer_enable);
+        $this->assertSame(0, (int) $user->fresh()->balance);
+        $this->assertSame(0, (int) $card->fresh()->usage_count);
+        $this->assertDatabaseCount('v2_gift_card_usage', 0);
+    }
+
     public function test_mixed_topup_records_and_previews_only_the_entitlements_that_can_be_applied(): void
     {
         $plan = $this->plan(null);

@@ -1,4 +1,6 @@
 {
+    "No purchasable subscription period is configured": "方案未設定可購買的訂閱週期",
+    "Subscription plan has no valid server group": "方案未綁定有效的權限組",
     "The user does not exist": "該用戶不存在",
     "The old password is wrong": "舊密碼有誤",
     "Save failed": "保存失敗",

@@ -47,7 +47,7 @@ class Order extends Model
     protected $table = 'v2_order';
     protected $dateFormat = 'U';
     protected $guarded = ['id'];
-    protected $hidden = ['coupon_quota_deducted', 'surplus_basis'];
+    protected $hidden = ['coupon_quota_deducted', 'surplus_basis', 'service_opened_at', 'service_expires_at', 'reset_refund_reference', 'reset_refund_operator_id'];
     protected $casts = [
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp',

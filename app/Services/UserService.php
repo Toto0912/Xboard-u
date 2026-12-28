@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Exceptions\ApiException;
 use App\Jobs\StatServerJob;
 use App\Jobs\StatUserJob;
 use App\Jobs\TrafficFetchJob;
@@ -97,10 +98,11 @@ class UserService
                 return false;
             }
 
-            $user->balance = (int) $user->balance + $balance;
-            if ($user->balance < 0) {
+            $newBalance = (int) $user->balance + $balance;
+            if ($newBalance < 0 || $newBalance > UserBalanceLog::MAX_BALANCE) {
                 return false;
             }
+            $user->balance = $newBalance;
             if (!$user->save()) {
                 return false;
             }
@@ -225,6 +227,9 @@ class UserService
     {
         return DB::transaction(function () use ($data) {
             $user = $this->createUser($data, lockTrial: true);
+            if (($data['require_trial'] ?? false) && !$user->plan_id) {
+                throw new ApiException('未配置试用套餐或试用套餐容量不足', 409);
+            }
             return $user->save() ? $user : null;
         }, 3);
     }
@@ -255,9 +260,16 @@ class UserService
      */
     private function setPlanForUser(User $user, int $planId, ?int $expiredAt = null): void
     {
-        $plan = Plan::find($planId);
-        if (!$plan)
+        // Preserve the historical explicit 0 sentinel (no plan, no trial).
+        if ($planId === 0) {
             return;
+        }
+        $plan = DB::transactionLevel() > 0
+            ? PlanService::lockForAllocation($planId)
+            : Plan::query()->useWritePdo()->find($planId);
+        if (!$plan) {
+            throw new ApiException('订阅计划不存在');
+        }
 
         $this->applyPlanLimits($user, $plan);
 
