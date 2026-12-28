@@ -261,23 +261,32 @@ class MailService
 
         $params['template_value'] = $templateValue;
 
-        // Check for DB template override (cached to avoid per-email queries in bulk sends).
-        // Cache 'none' sentinel for templates that don't exist in DB.
+        // Cache only scalar template data: object deserialization may be disabled.
+        // Rebuild legacy model entries (including __PHP_Incomplete_Class) on read.
+        // Keep the 'none' sentinel for templates that don't exist in DB.
         $cacheKey = "mail_template:{$templateName}";
         $cached = Cache::get($cacheKey);
-        if ($cached === null) {
-            $dbTemplate = MailTemplate::where('name', $templateName)->first();
-            Cache::put($cacheKey, $dbTemplate ?: 'none', 3600);
+        if ($cached === 'none') {
+            $dbTemplate = null;
+        } elseif (is_array($cached)
+            && is_string($cached['subject'] ?? null)
+            && is_string($cached['content'] ?? null)) {
+            $dbTemplate = $cached;
         } else {
-            $dbTemplate = ($cached === 'none') ? null : $cached;
+            $template = MailTemplate::where('name', $templateName)->first(['subject', 'content']);
+            $dbTemplate = $template ? [
+                'subject' => $template->subject,
+                'content' => $template->content,
+            ] : null;
+            Cache::put($cacheKey, $dbTemplate ?? 'none', 3600);
         }
 
         try {
             $mailer = self::deliveryMailer();
             if ($dbTemplate) {
                 $renderVars = self::buildSafeVars($templateValue);
-                $renderedSubject = self::renderPlaceholders($dbTemplate->subject, $renderVars);
-                $renderedContent = self::renderPlaceholders($dbTemplate->content, $renderVars);
+                $renderedSubject = self::renderPlaceholders($dbTemplate['subject'], $renderVars);
+                $renderedContent = self::renderPlaceholders($dbTemplate['content'], $renderVars);
                 $subject = $renderedSubject ?: $subject;
 
                 $mailer->html($renderedContent, function ($message) use ($email, $subject) {
