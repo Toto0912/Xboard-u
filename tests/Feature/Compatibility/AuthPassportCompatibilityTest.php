@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -152,6 +153,73 @@ class AuthPassportCompatibilityTest extends TestCase
             'email_code' => $challenge['code'],
             'password' => 'other-password',
         ])->assertStatus(400)->assertJsonPath('message', __('Incorrect email verification code'));
+    }
+
+    public function test_duplicate_registration_reports_existing_email_before_email_code_validation(): void
+    {
+        admin_setting([
+            'captcha_enable' => 0,
+            'email_verify' => 1,
+            'stop_register' => 0,
+            'invite_force' => 0,
+            'register_limit_by_ip_enable' => 0,
+        ]);
+        $user = $this->user('duplicate@example.test');
+        $key = CacheKey::get('EMAIL_VERIFY_CODE', $user->email);
+        $resetChallenge = ['purpose' => 'reset', 'code' => 123456, 'id' => 'reset-challenge'];
+        Cache::put($key, $resetChallenge, 300);
+
+        foreach (['v1', 'v2'] as $version) {
+            foreach ([[], ['email_code' => '000000'], ['email_code' => '123456']] as $code) {
+                $this->postJson("/api/{$version}/passport/auth/register", [
+                    'email' => 'DUPLICATE@example.test',
+                    'password' => 'test-password',
+                ] + $code)->assertStatus(400)
+                    ->assertJsonPath('status', 'fail')
+                    ->assertJsonPath('message', __('Email already exists'));
+            }
+        }
+
+        $this->assertSame($resetChallenge, Cache::get($key));
+        $this->assertSame(0, RateLimiter::attempts($key . ':register'));
+        $this->assertSame(1, User::byEmail($user->email)->count());
+
+        // A new address still requires the correct registration-specific code.
+        $newEmail = 'new-verified@example.test';
+        Cache::put(CacheKey::get('EMAIL_VERIFY_CODE', $newEmail), [
+            'purpose' => 'register', 'code' => 654321, 'id' => 'register-challenge',
+        ], 300);
+        $this->postJson('/api/v1/passport/auth/register', [
+            'email' => $newEmail,
+            'password' => 'test-password',
+            'email_code' => '000000',
+        ])->assertStatus(400)->assertJsonPath('message', __('Incorrect email verification code'));
+        $this->postJson('/api/v1/passport/auth/register', [
+            'email' => $newEmail,
+            'password' => 'test-password',
+            'email_code' => '654321',
+        ])->assertOk()->assertJsonPath('status', 'success');
+    }
+
+    public function test_duplicate_registration_does_not_bypass_captcha_scope(): void
+    {
+        admin_setting([
+            'captcha_enable' => 1,
+            'captcha_scope_user_register' => 1,
+            'captcha_type' => 'turnstile',
+            'turnstile_secret_key' => 'fixture',
+            'email_verify' => 1,
+            'stop_register' => 0,
+            'invite_force' => 0,
+            'register_limit_by_ip_enable' => 0,
+        ]);
+        $user = $this->user('duplicate-captcha@example.test');
+        $payload = ['email' => $user->email, 'password' => 'test-password'];
+
+        $this->postJson('/api/v1/passport/auth/register', $payload)
+            ->assertStatus(400)->assertJsonPath('message', __('Invalid code is incorrect'));
+        $this->postJson('/api/v1/passport/auth/register', $payload + ['turnstile_token' => 'token'])
+            ->assertStatus(400)->assertJsonPath('message', __('Email already exists'));
     }
 
     public function test_default_captcha_scopes_keep_legacy_login_open_and_guard_register_reset(): void

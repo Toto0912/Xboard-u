@@ -41,6 +41,12 @@ class RegisterService
             return [false, $error];
         }
 
+        // 已注册邮箱不应进入邮箱验证码校验或消耗验证码尝试次数。
+        // 仍先执行人机验证和注册资格检查，避免绕过现有保护。
+        if (User::byEmail($emailIdentity)->exists()) {
+            return [false, [400201, __('Email already exists')]];
+        }
+
         // 检查邀请码要求
         if ((int) admin_setting('invite_force', 0)) {
             if (empty($request->input('invite_code'))) {
@@ -63,12 +69,6 @@ class RegisterService
                 return [false, [400, __('Incorrect email verification code')]];
             }
             AttemptBudget::release($attemptKey);
-        }
-
-        // 检查邮箱是否存在
-        $exist = User::byEmail($emailIdentity)->first();
-        if ($exist) {
-            return [false, [400201, __('Email already exists')]];
         }
 
         return [true, null];
