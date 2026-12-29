@@ -1,3 +1,5 @@
 *.sqlite
 *.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.sqlite.roster-*.lock

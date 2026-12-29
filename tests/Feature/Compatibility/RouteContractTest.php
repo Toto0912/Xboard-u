@@ -10,12 +10,15 @@ class RouteContractTest extends TestCase
     public function test_native_user_and_app_route_contract_remains_registered(): void
     {
         $routes = collect(Route::getRoutes())->map(function ($route): array {
-            return [array_values(array_diff($route->methods(), ['HEAD'])), $route->uri()];
+            return [array_values(array_diff($route->methods(), ['HEAD'])), $route->uri(), $route->gatherMiddleware()];
         });
 
+        // All 67 method/URI pairs from upstream/main faec55b in V1 Guest/Passport/User/Client
+        // and V2 Passport/User. Keep this frozen baseline independent of live routes.
         $expected = [
             ['GET', 'api/v1/guest/comm/config'],
             ['GET', 'api/v1/guest/plan/fetch'],
+            ['POST', 'api/v1/guest/telegram/webhook'],
             ['POST', 'api/v1/passport/auth/login'],
             ['POST', 'api/v1/passport/auth/register'],
             ['POST', 'api/v1/passport/auth/forget'],
@@ -48,6 +51,16 @@ class RouteContractTest extends TestCase
             ['GET', 'api/v1/user/invite/save'],
             ['GET', 'api/v1/user/invite/fetch'],
             ['GET', 'api/v1/user/invite/details'],
+            ['GET', 'api/v1/user/notice/fetch'],
+            ['POST', 'api/v1/user/coupon/check'],
+            ['POST', 'api/v1/user/gift-card/check'],
+            ['POST', 'api/v1/user/gift-card/redeem'],
+            ['GET', 'api/v1/user/gift-card/history'],
+            ['GET', 'api/v1/user/gift-card/detail'],
+            ['GET', 'api/v1/user/gift-card/types'],
+            ['GET', 'api/v1/user/telegram/getBotInfo'],
+            ['GET', 'api/v1/user/knowledge/fetch'],
+            ['GET', 'api/v1/user/knowledge/getCategory'],
             ['GET', 'api/v1/user/ticket/fetch'],
             ['POST', 'api/v1/user/ticket/save'],
             ['POST', 'api/v1/user/ticket/reply'],
@@ -64,14 +77,24 @@ class RouteContractTest extends TestCase
             ['POST', 'api/v2/passport/auth/register'],
             ['POST', 'api/v2/passport/auth/forget'],
             ['GET', 'api/v2/passport/auth/token2Login'],
+            ['POST', 'api/v2/passport/auth/getQuickLoginUrl'],
+            ['POST', 'api/v2/passport/auth/loginWithMailLink'],
             ['POST', 'api/v2/passport/comm/sendEmailVerify'],
+            ['POST', 'api/v2/passport/comm/pv'],
+            ['GET', 'api/v2/user/info'],
+            ['GET', 'api/v2/user/resetSecurity'],
         ];
 
         foreach ($expected as [$method, $uri]) {
-            $found = $routes->contains(function (array $route) use ($method, $uri): bool {
+            $found = $routes->first(function (array $route) use ($method, $uri): bool {
                 return $route[1] === $uri && in_array($method, $route[0], true);
             });
-            $this->assertTrue($found, "Missing route {$method} {$uri}");
+            $this->assertNotNull($found, "Missing route {$method} {$uri}");
+            if (preg_match('~^api/v[12]/user/~', $uri)) {
+                $this->assertContains('user', $found[2], "Missing user authentication on {$uri}");
+            } elseif (str_starts_with($uri, 'api/v1/client/')) {
+                $this->assertContains('client', $found[2], "Missing client authentication on {$uri}");
+            }
         }
 
         $public = collect(Route::getRoutes())->first(function ($route): bool {
@@ -80,5 +103,6 @@ class RouteContractTest extends TestCase
                 && str_ends_with((string) $route->getActionName(), 'ClientController@subscribe');
         });
         $this->assertNotNull($public, 'Missing public subscription route');
+        $this->assertContains('client', $public->gatherMiddleware());
     }
 }

@@ -10,13 +10,15 @@ use Tests\TestCase;
 
 class SubscriptionCompatibilityTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, IsolatesCompatibilityInfrastructure;
 
     private User $user;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->isolateSettingsCache();
+        $this->isolateNodeActivityCounters();
         $this->user = User::create([
             'uuid' => '11111111-1111-4111-8111-111111111111',
             'token' => str_repeat('a', 32),

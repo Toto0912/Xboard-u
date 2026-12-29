@@ -15,11 +15,12 @@ use Tests\TestCase;
 
 class AuthPassportCompatibilityTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, IsolatesCompatibilityInfrastructure;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->isolateSettingsCache();
         Cache::flush();
         app(Setting::class)->flush();
         Queue::fake();

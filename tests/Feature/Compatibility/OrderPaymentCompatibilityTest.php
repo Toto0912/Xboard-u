@@ -16,13 +16,14 @@ use Tests\TestCase;
 
 class OrderPaymentCompatibilityTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, IsolatesCompatibilityInfrastructure;
 
     private Plan $plan;
 
     protected function setUp(): void
     {
         parent::setUp();
+        $this->isolateSettingsCache();
         admin_setting(['app_url' => 'https://panel.example.test', 'currency' => 'CNY']);
         require_once base_path('plugins-core/Epay/Plugin.php');
         $epay = new \Plugin\Epay\Plugin('epay');
@@ -119,7 +120,7 @@ class OrderPaymentCompatibilityTest extends TestCase
         $this->assertStringStartsWith('https://gateway.invalid/submit.php?', $payload['data']);
         parse_str(parse_url($payload['data'], PHP_URL_QUERY), $query);
         $this->assertSame('channel-a', $query['pid']);
-        $this->assertEquals(10.21, $query['money']);
+        $this->assertSame('10.21', $query['money']);
         $this->assertNotEmpty($query['out_trade_no']);
         $this->assertStringEndsWith('/#/order/'.$order->trade_no, $query['return_url']);
         $this->assertStringContainsString('/api/v1/guest/payment/notify/EPay/'.$payment->uuid, $query['notify_url']);
