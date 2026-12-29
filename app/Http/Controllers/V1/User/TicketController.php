@@ -112,7 +112,7 @@ class TicketController extends Controller
     public function withdraw(TicketWithdraw $request)
     {
         return $this->fail(
-            [410, '提现申请已升级为独立流程，请刷新页面后重新提交'],
+            [410, '佣金提现功能已升级，请登录网页端提交提现申请。'],
             null,
             ['code' => 'WITHDRAWAL_ENDPOINT_DEPRECATED']
         );

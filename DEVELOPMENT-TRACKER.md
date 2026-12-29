@@ -23,6 +23,14 @@
 - 状态：待处理 → 实施中 → 已实现待验证 → 已验证（注明环境和结果）；待确认/暂缓另列。历史测试仅代表当时版本。版本构建通过不等同于实际集成通过。
 - 每项记录涉及组件、实现、测试和未验证边界。禁止部署、推送或打包发布，除非另有指令。
 
+### Xboard 原版兼容基线（2026-12-29 用户确认）
+
+- 项目定位：Xboard-u 是 [cedar2025/Xboard](https://github.com/cedar2025/Xboard) 的兼容增强版，而不是要求第三方客户端重新适配的独立面板。审查和开发均以原版 API 与本项目已发布扩展契约为双重基线；实际兼容目标应结合客户正在使用的版本固定，不能仅以持续变化的上游 master 代替历史契约。
+- P0：xboard-node-u 源码零改动；保留原版及已发布接口的路径、方法、鉴权、必填参数、成功/失败响应结构、状态码语义、字段类型、单位和数据库核心字段；正常旧客户端请求不得因新扩展而失效。
+- 优先补全后端内部逻辑与兼容层；新增可选参数或独立接口不得成为原版流程的依赖。涉及旧业务行为、认证策略或契约的变更须先说明影响并确认。
+- 每次修改应验证原版请求格式（不携带扩展参数）、Xboard-u 扩展请求格式、现有 Admin/User；节点接口变化须对照固定版本 node-u 协议并进行回归。没有第三方 App 实机验证不得宣称全部 App 已兼容。
+- M01 账户状态检查待复核：原版 /passport/comm/sendEmailVerify 只要求 email，Xboard-u 扩展可选 purpose=register/reset；旧客户端缺少用途时无法准确区分注册和找回密码。保持原版正常流程，避免强制传入 purpose 或新增预检查 API；明确用途的客户端可执行针对性检查。保留现有安全验证及最终服务端校验。纯后端无法在客户端尚未发请求时检查输入内容。本项仅登记设计约束，未修改业务代码、未验证实机。
+
 ## 3. 最新联合问题队列（按处理顺序）
 
 **本轮 14 项：13 项已实施并通过本地相应测试/构建，1 项 AX-008 用户确认不开发。真实联调未完成，未发布。**
@@ -117,7 +125,7 @@ M01：历史登录、注册、人机验证、登录记录已做历史整改；�
 | BUG-014 | 连接数的空快照和消失用户未即时清除 | 4ca4457 已实施并有历史回归；本轮全量测试通过，真实节点未联调 |
 | BUG-015 | WS 设备报告在事件循环同步执行数据库写入 | 4ca4457 已实施并有历史回归；本轮全量测试通过，真实节点未联调 |
 | BUG-016 | 明细归档后指定节点/用户的历史排行无法恢复 | 4ca4457 已实施并有历史回归；本轮全量测试通过，真实节点未联调 |
-| BUG-017 | 显式请求不存在的协议时反而下发所有协议 | 历史报告证据；按 M 模块记录复核，不自动重开，不宣称单项已结案 |
+| BUG-017 | 显式请求不存在的协议时反而下发所有协议 | 历史报告证据；2026-12-29 兼容文档 C01 按原生基线确认恢复旧兜底（全未知协议不过滤），与旧审查结论相反，以兼容文档为准；不重复立项 |
 | BUG-018 | 自动关单扫描后用户回复仍被关闭；提交后通知异常假失败 | 历史报告证据；按 M 模块记录复核，不自动重开，不宣称单项已结案 |
 | BUG-019 | 模板数组缓存已修复，但保存/恢复默认与并发渲染仍可写回旧缓存 | 当前源码已见相关修复，具体剩余边界按 AX/原模块跟进 |
 | BUG-020 | 更新使用中的主题后公开资源被清理但未重新发布 | 历史报告证据；按 M 模块记录复核，不自动重开，不宣称单项已结案 |
@@ -135,3 +143,13 @@ M01：历史登录、注册、人机验证、登录记录已做历史整改；�
 - 用户端四站构建通过；`auth-context`、`withdrawal-intent` 单测 2/2；浏览器（xiaocao、kuaidianlian）实测会话级/持久登录、退出撤销、礼品卡查询/兑换/记录/详情、提现 `idempotency_key` 与本地意图清理、403 登录失效清理跳转。
 - 复验修复：补四站缺失 i18n 键（common.previous/next/no/menu、validation.passwordMismatch、auth.loginEmailHint/codeHelp*、kuaidianlian en-US captchaInvalid 与 invite.withdraw.intentUnavailable）；管理端 RecaptchaChallenge 改用 `www.recaptcha.net`，三语验证码加载失败文案去 Cloudflare 化。
 - 未完成：真实人机验证（需真实 site key/secret）、真实支付回跳、SMTP、代理中间件对 `/user/logout` 的放行联调；四站 `dist/` 未重建（仍 09:12 旧产物）。未部署、未推送、未提交。
+- 2026-12-29 已按用户指令部署到野草测试站：提交 `5e78ae9`（`codex/module-audit`，origin 已推送，main 仍 `ee770ea`）；镜像 tag `ghcr.io/imrelax/xboard-u:codex-module-audit` 由服务器本机构建；备份 `backup-pre-ax-20261229-115421.sql.gz`；容器 healthy/restarts=0，实测新增接口通过。管理端 `defefbb` 在本地分支已提交，未推送、未部署。
+
+### 2026-12-29 User/App 原生 API 兼容批次（C01–C06）
+
+- 依据：`USER-APP-API-COMPATIBILITY-DEVELOPMENT.md`（用户已确认的范围与 C01–C06 任务）。基线 `5e78ae9`，分支 `codex/module-audit`。
+- C01 已修复：`ClientController::filterServers()` 仅在允许协议列表非空时按协议过滤，恢复省略 types/all/全部未知协议不过滤的历史兜底；有效协议/关键词与节点权限不变。同步改写 `SubscriptionResponseHeadersTest` 中与新契约冲突的用例。与旧 BUG-017 结论冲突处以兼容文档为准。
+- C03 已修复：`TicketController::withdraw()` 提示文案改为“佣金提现功能已升级，请登录网页端提交提现申请。”；保留 HTTP 410 + `WITHDRAWAL_ENDPOINT_DEPRECATED`，不建单、不扣佣金。
+- C02/C04/C05 经新增兼容测试验证未发现需要修改的兼容问题：旧登录/注册/找回（不传 purpose、默认 `user_login` 验证码关闭、`token2Login` 裸响应）；支付方式列表/别名、旧整数与数字字符串 method、裸 `{type,data}`、零元单 `type=-1`、旧小写 notify 路径；套餐旧价格键（分）与 8 个旧周期键、续费/重置/新购类型、订单资源旧周期回显。
+- C06：新增 `tests/Feature/Compatibility/`（6 文件：RouteContract、Subscription、AuthPassport、WithdrawalTransfer、OrderPayment、PlanOrder），24 tests / 483 assertions；专项 `phpunit tests/Feature/Compatibility` 通过，全量 PHPUnit **758 tests / 8535 assertions / 2 skipped，OK**（原 734/8052）。
+- 未验证边界：真实第三方 App 实机联调、真实 SMTP/人机验证服务、真实支付沙箱回调。未部署、未推送；`main` 仍为 `ee770ea`。

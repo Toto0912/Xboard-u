@@ -55,13 +55,13 @@ class SubscriptionResponseHeadersTest extends TestCase
         ]);
     }
 
-    public function test_unsupported_explicit_types_return_no_nodes(): void
+    public function test_unknown_explicit_types_fall_back_to_no_type_filter(): void
     {
         $url = '/s/'.$this->permanentUser->token.'?flag=general&types=';
         $invalid = $this->get($url.'unsupported')->assertOk()->getContent();
         $supported = $this->get($url.'unsupported,shadowsocks')->assertOk()->getContent();
 
-        $this->assertStringNotContainsString('ss://', (string) base64_decode($invalid));
+        $this->assertStringContainsString('ss://', (string) base64_decode($invalid));
         $this->assertStringContainsString('ss://', (string) base64_decode($supported));
     }
 
