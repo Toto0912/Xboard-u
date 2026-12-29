@@ -46,6 +46,15 @@ class UserController extends Controller
         return $this->success($authService->removeSession($request->input('session_id')));
     }
 
+    public function logoutCurrentSession(Request $request)
+    {
+        $auth = new AuthService($request->user());
+        if (!$request->bearerToken() || !$auth->removeCurrentSession()) {
+            return $this->fail([403, __('Forbidden')]);
+        }
+        return $this->success(true);
+    }
+
     public function checkLogin(Request $request)
     {
         $data = [

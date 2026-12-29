@@ -147,6 +147,7 @@ class AdminRoute
                 'prefix' => 'user'
             ], function ($router) {
                 $router->any('/fetch', [UserController::class, 'fetch']);
+                $router->post('/logout', [\App\Http\Controllers\V1\User\UserController::class, 'logoutCurrentSession']);
                 $router->post('/balance/log/fetch', [UserBalanceLogController::class, 'fetch']);
                 $router->post('/login-log/fetch', [UserLoginLogController::class, 'fetch']);
                 $router->post('/commission/log/fetch', [CommissionBalanceLogController::class, 'fetch']);

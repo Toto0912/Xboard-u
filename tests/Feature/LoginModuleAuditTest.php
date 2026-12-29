@@ -95,6 +95,30 @@ class LoginModuleAuditTest extends TestCase
         $this->assertSame(0, $user->tokens()->count());
     }
 
+    public function test_logout_revokes_only_current_token_on_user_and_admin_routes(): void
+    {
+        foreach ([
+            '/api/v1/user/logout' => false,
+            '/api/v2/user/logout' => false,
+            '/api/v2/'.hash('crc32b', config('app.key')).'/user/logout' => true,
+        ] as $path => $admin) {
+            \Illuminate\Support\Facades\Auth::forgetGuards();
+            $user = $this->user(Str::random(12).'@example.test', $admin);
+            $subscription = $user->token;
+            $current = (new AuthService($user))->generateAuthData(true);
+            $other = (new AuthService($user))->generateAuthData(true);
+            $otherToken = \Laravel\Sanctum\PersonalAccessToken::findToken(substr($other['auth_data'], 7));
+            UserLoginLog::create(['user_id'=>$user->id, 'client_type'=>'web', 'login_method'=>'password', 'login_at'=>time()]);
+            $this->withHeader('Authorization', $current['auth_data'])
+                ->postJson($path, ['session_id'=>$otherToken->id])->assertOk()->assertJsonPath('data', true);
+            $this->assertNull(AuthService::findUserByBearerToken($current['auth_data']));
+            $this->assertNotNull(AuthService::findUserByBearerToken($other['auth_data']));
+            $this->assertSame($subscription, $user->fresh()->token);
+            $this->assertSame(1, $user->tokens()->count());
+            $this->assertSame(1, UserLoginLog::where('user_id', $user->id)->count());
+        }
+    }
+
     public function test_password_change_keeps_current_session_and_revokes_other_sessions(): void
     {
         $user = $this->user('password@example.test');

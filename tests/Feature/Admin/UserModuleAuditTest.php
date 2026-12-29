@@ -35,12 +35,15 @@ class UserModuleAuditTest extends TestCase
         return '/api/v2/'.hash('crc32b', config('app.key')).'/user';
     }
 
-    public function test_details_use_yuan_units_and_reject_missing_or_invalid_ids(): void
+    public function test_details_preserve_legacy_cents_with_explicit_yuan_opt_in(): void
     {
         $root = $this->root();
         $user = $this->user(['balance' => 1234, 'commission_balance' => 567]);
         $this->getJson($root.'/getUserInfoById?id='.$user->id)->assertOk()
-            ->assertJsonPath('data.balance', 12.34)->assertJsonPath('data.commission_balance', 5.67);
+            ->assertJsonPath('data.balance', 1234)->assertJsonPath('data.commission_balance', 567);
+        $this->getJson($root.'/getUserInfoById?id='.$user->id.'&amount_unit=yuan')->assertOk()
+            ->assertJsonPath('data.balance', 12.34)->assertJsonPath('data.commission_balance', 5.67)
+            ->assertJsonPath('data.amount_unit', 'yuan');
         $this->postJson($root.'/fetch', ['filter' => [['id' => 'id', 'value' => 'eq:'.$user->id]]])
             ->assertOk()->assertJsonPath('data.0.balance', 12.34)->assertJsonPath('data.0.commission_balance', 5.67);
         $this->getJson($root.'/getUserInfoById?id=999999')->assertStatus(400)

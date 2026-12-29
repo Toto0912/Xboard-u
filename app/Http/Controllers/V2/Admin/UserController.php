@@ -280,7 +280,13 @@ class UserController extends Controller
             return $this->fail([400202, '用户不存在']);
         }
         $filtered = HookManager::filter('admin.user.detail', $user, $request);
-        return $this->success($filtered instanceof User ? self::transformUserData($filtered) : $filtered);
+        // The original detail endpoint returns cents. Yuan is an explicit opt-in.
+        if ($request->input('amount_unit') === 'yuan' && $filtered instanceof User) {
+            $detail = self::transformUserData($filtered);
+            $detail['amount_unit'] = 'yuan';
+            return $this->success($detail);
+        }
+        return $this->success($filtered);
     }
 
     public function setInviteUser(Request $request)

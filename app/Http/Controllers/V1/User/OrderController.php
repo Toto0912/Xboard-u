@@ -173,7 +173,8 @@ class OrderController extends Controller
             'quote_currency' => $attempt->quote_currency,
             'total_amount' => $attempt->total_amount + (int) $attempt->handling_amount,
             'user_id' => $order->user_id,
-            'stripe_token' => $request->input('token')
+            'stripe_token' => $request->input('token'),
+            'frontend_origin' => $request->input('frontend_origin')
         ]);
         return response([
             'type' => $result['type'],

@@ -15,6 +15,9 @@ return [
 
     'name' => env('APP_NAME', 'Laravel'),
 
+    // Optional comma-separated exact frontend origins; app_url is also trusted.
+    'payment_return_origins' => env('PAYMENT_RETURN_ORIGINS', ''),
+
     /*
     |--------------------------------------------------------------------------
     | Application Environment

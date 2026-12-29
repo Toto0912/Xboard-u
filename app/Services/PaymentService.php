@@ -131,6 +131,43 @@ class PaymentService
         return $this->payment instanceof PaymentQuoteCurrencyInterface ? $this->payment->quoteCurrency() : null;
     }
 
+    private static function normalizedOrigin(mixed $value, bool $strict = true): ?string
+    {
+        if (!is_string($value) || $value === '' || preg_match('/[\x00-\x20\\\\]/', $value)) {
+            return null;
+        }
+        $parts = parse_url($value);
+        if (!$parts || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true)
+            || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+            || ($strict && (isset($parts['query']) || isset($parts['fragment']) || !in_array($parts['path'] ?? '', ['', '/'], true)))) {
+            return null;
+        }
+        $scheme = strtolower($parts['scheme']);
+        $port = $parts['port'] ?? null;
+        return $scheme.'://'.strtolower($parts['host'])
+            .($port && !(($scheme === 'https' && $port === 443) || ($scheme === 'http' && $port === 80)) ? ':'.$port : '');
+    }
+
+    private static function returnUrl(array $order): string
+    {
+        $path = '/#/order/'.$order['trade_no'];
+        // Calls which do not send the new origin retain the legacy return behavior.
+        if (!array_key_exists('frontend_origin', $order) || $order['frontend_origin'] === null) {
+            return source_base_url($path);
+        }
+        $site = self::normalizedOrigin(admin_setting('app_url'), false);
+        $allowed = array_filter(array_merge([$site], array_map(
+            fn ($origin) => self::normalizedOrigin(trim($origin)),
+            explode(',', (string) config('app.payment_return_origins', ''))
+        )));
+        $origin = self::normalizedOrigin($order['frontend_origin']);
+        if ($origin && in_array($origin, $allowed, true)) {
+            return $origin.$path;
+        }
+        // Never reflect an untrusted body/header origin for new clients.
+        return ($site ?? request()->getSchemeAndHttpHost()).$path;
+    }
+
     public function pay($order)
     {
         // custom notify domain name
@@ -142,7 +179,7 @@ class PaymentService
 
         $payload = [
             'notify_url' => $notifyUrl,
-            'return_url' => source_base_url('/#/order/' . $order['trade_no']),
+            'return_url' => self::returnUrl($order),
             'trade_no' => $order['merchant_reference'] ?? $order['trade_no'],
             'order_trade_no' => $order['trade_no'],
             'total_amount' => $order['total_amount'],

@@ -77,8 +77,8 @@ final class TrafficBatchReceiver
                 return [$receiptId, false, false];
             }, 3);
         } catch (\Throwable $e) {
-            if ($claimedReceiptId !== null && Cache::get(self::leaseKey($claimedReceiptId)) === $owner) {
-                Cache::forget(self::leaseKey($claimedReceiptId));
+            if ($claimedReceiptId !== null) {
+                $this->releaseLease($claimedReceiptId, $owner);
             }
             throw $e;
         }
@@ -88,7 +88,6 @@ final class TrafficBatchReceiver
             return $batchId;
         }
 
-        $leaseLost = false;
         try {
             $server = $node->toArray();
             $server['rate'] = $node->getCurrentRate($received);
@@ -108,11 +107,15 @@ final class TrafficBatchReceiver
             $payload = json_encode($usage, JSON_THROW_ON_ERROR);
             $activityUsers = json_encode(ServerTrafficActivity::activeUsers($data), JSON_THROW_ON_ERROR);
 
-            DB::transaction(function () use ($receiptId, $received, $rate, $protocol, $server, $up, $down, $payload, $activityUsers, $owner, &$leaseLost) {
-                if (Cache::get(self::leaseKey($receiptId)) !== $owner) {
-                    $leaseLost = true;
-                    abort(409, 'Traffic batch lease was taken over');
+            DB::transaction(function () use ($receiptId, $received, $rate, $protocol, $server, $up, $down, $payload, $activityUsers, $owner, $digest) {
+                // All reservation, submission and release operations serialize on the receipt row.
+                $receipt = DB::table('v2_traffic_batches')->where('id', $receiptId)->lockForUpdate()->first();
+                abort_unless($receipt, 503, 'Traffic batch reservation expired');
+                abort_unless(hash_equals($receipt->digest, $digest), 409, 'Batch ID already received with different traffic');
+                if ($receipt->payload !== null || $receipt->completed_at !== null) {
+                    return; // A successor already committed this exact batch.
                 }
+                abort_unless(Cache::get(self::leaseKey($receiptId)) === $owner, 503, 'Traffic batch lease was taken over');
                 DB::table('v2_traffic_batches')->where('id', $receiptId)->update([
                     'rate' => $rate, 'protocol' => $protocol, 'stat_server_id' => $server['id'],
                     'raw_u' => $up, 'raw_d' => $down,
@@ -122,16 +125,10 @@ final class TrafficBatchReceiver
                 $this->stageTasks($receiptId, $received->timestamp, true);
             }, 3);
         } catch (\Throwable $e) {
-            if (!$leaseLost && Cache::get(self::leaseKey($receiptId)) === $owner) {
-                DB::table('v2_traffic_batches')->where('id', $receiptId)
-                    ->whereNull('payload')->whereNull('completed_at')->delete();
-                Cache::forget(self::leaseKey($receiptId));
-            }
+            $this->releaseLease($receiptId, $owner, true);
             throw $e;
         }
-        if (Cache::get(self::leaseKey($receiptId)) === $owner) {
-            Cache::forget(self::leaseKey($receiptId));
-        }
+        $this->releaseLease($receiptId, $owner);
         DB::afterCommit(fn () => $this->dispatchReceipt($receiptId));
         return $batchId;
     }
@@ -185,6 +182,27 @@ final class TrafficBatchReceiver
     private static function leaseKey(int $receiptId): string
     {
         return "traffic_batch_lease:{$receiptId}";
+    }
+
+    private function releaseLease(int $receiptId, string $owner, bool $discardPending = false): void
+    {
+        try {
+            DB::transaction(function () use ($receiptId, $owner, $discardPending) {
+                $query = DB::table('v2_traffic_batches')->where('id', $receiptId);
+                $receipt = $query->lockForUpdate()->first();
+                // Missing/rolled-back reservations expire naturally; do not affect a new owner.
+                if (!$receipt || Cache::get(self::leaseKey($receiptId)) !== $owner) {
+                    return;
+                }
+                if ($discardPending && $receipt->payload === null && $receipt->completed_at === null) {
+                    $query->delete();
+                }
+                Cache::forget(self::leaseKey($receiptId));
+            }, 3);
+        } catch (\Throwable $error) {
+            // Cleanup failure cannot reverse the durable receipt or mask the original exception.
+            report($error);
+        }
     }
 
     private function stageTasks(int $receiptId, int $receivedAt, bool $withActivity): void

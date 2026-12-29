@@ -48,6 +48,17 @@ class AuthService
         return true;
     }
 
+    public function removeCurrentSession(): bool
+    {
+        $token = $this->user->currentAccessToken();
+        if (!$token instanceof PersonalAccessToken) {
+            return false;
+        }
+        // The current authenticated token is the only identifier accepted.
+        $this->user->tokens()->whereKey($token->getKey())->delete();
+        return true;
+    }
+
     public function removeAllSessions(): bool
     {
         $this->user->tokens()->delete();

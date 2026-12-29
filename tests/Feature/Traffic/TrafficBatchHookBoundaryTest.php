@@ -123,9 +123,10 @@ class TrafficBatchHookBoundaryTest extends TestCase
             return $input;
         });
 
-        $this->postJson(self::URL, $this->payload())->assertStatus(409);
+        $this->postJson(self::URL, $this->payload())->assertStatus(503);
         $receipt = DB::table('v2_traffic_batches')->first();
         $this->assertNull($receipt->payload);
+        $this->assertSame('thief', Cache::get("traffic_batch_lease:{$receipt->id}"));
         $this->assertDatabaseCount('v2_traffic_batch_tasks', 0);
 
         $steal = false;
@@ -133,6 +134,22 @@ class TrafficBatchHookBoundaryTest extends TestCase
         $this->travel(121)->seconds();
         $this->postJson(self::URL, $this->payload())->assertOk();
         $this->assertNotNull(DB::table('v2_traffic_batches')->where('id', $receipt->id)->value('payload'));
+        $this->assertDatabaseCount('v2_traffic_batch_tasks', 5);
+    }
+
+    public function test_stale_owner_acknowledges_a_successor_that_already_committed_same_digest(): void
+    {
+        $first = true;
+        HookManager::registerFilter('traffic.process.before', function ($input) use (&$first) {
+            if ($first) {
+                $first = false;
+                $this->travel(121)->seconds();
+                app(\App\Services\TrafficBatchReceiver::class)->accept($this->node, self::UUID, [[1, 5, 7]]);
+            }
+            return $input;
+        });
+        $this->postJson(self::URL, $this->payload())->assertOk()->assertJson(['batch_id' => self::UUID]);
+        $this->assertDatabaseCount('v2_traffic_batches', 1);
         $this->assertDatabaseCount('v2_traffic_batch_tasks', 5);
     }
 

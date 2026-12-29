@@ -89,6 +89,25 @@ class PaymentAttemptTest extends TestCase
         return $query;
     }
 
+    public function test_payment_return_uses_only_trusted_frontend_origin(): void
+    {
+        admin_setting(['app_url' => 'https://primary.example.test']);
+        config(['app.payment_return_origins' => 'https://other.example.test']);
+        foreach ([
+            'https://other.example.test' => 'https://other.example.test',
+            'https://primary.example.test' => 'https://primary.example.test',
+            'https://evil.example.test' => 'https://primary.example.test',
+            'https://other.example.test/evil' => 'https://primary.example.test',
+        ] as $origin => $expected) {
+            $response = $this->postJson('/api/v1/user/order/checkout', [
+                'trade_no' => $this->order->trade_no, 'method' => $this->a->id,
+                'frontend_origin' => $origin,
+            ])->assertOk();
+            parse_str(parse_url($response->json('data'), PHP_URL_QUERY), $query);
+            $this->assertSame($expected.'/#/order/'.$this->order->trade_no, $query['return_url']);
+        }
+    }
+
     private function notify(Payment $p, array $link, string $gatewayId = 'gateway-a')
     {
         $message=['money'=>$link['money'], 'out_trade_no'=>$link['out_trade_no'], 'pid'=>$p->name,
