@@ -1,1 +1,0 @@
-import{a as r,j as m}from"./query-BSyCp8xS.js";import{L as a}from"./radix-DAfnL2V_.js";import{m as t}from"./index-CRDimtbX.js";const i=r.forwardRef(({className:e,...s},o)=>m.jsx(a,{ref:o,className:t("text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70",e),...s}));i.displayName=a.displayName;export{i as L};

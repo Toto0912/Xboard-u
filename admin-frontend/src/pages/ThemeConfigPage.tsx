@@ -403,7 +403,7 @@ function ThemeConfigContent({ current }: { current: () => boolean }) {
               key={key}
               name={theme.name || key}
               meta={'v' + (theme.version || '1.0.0')}
-              description={theme.description}
+              description={theme.is_system && key === 'Xboard' ? t('appearance.builtIn') : theme.description}
               builtIn={theme.is_system}
               active={activeName === key}
               disabled={userPending}
