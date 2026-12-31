@@ -25,7 +25,12 @@ class RequestLog
             // Configuration and plugin payloads may contain arbitrary nested credentials.
             $data = ['fields' => array_keys($request->all())];
             $id = $request->input('id');
-            if (is_int($id) || (is_string($id) && ctype_digit($id))) {
+            if (str_starts_with($action, 'theme_appearance.')) {
+                $data['fields'] = array_values(array_intersect($data['fields'], ['file', 'id', 'expected', 'confirmation', 'revision', 'settings']));
+                if ($response->isSuccessful() && is_string($id) && preg_match('/\A[a-z0-9_-]{1,80}\z/', $id)) {
+                    $data['id'] = $id;
+                }
+            } elseif (is_int($id) || (is_string($id) && ctype_digit($id))) {
                 $data['id'] = (int) $id;
             }
 

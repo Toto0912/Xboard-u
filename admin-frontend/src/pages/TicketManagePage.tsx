@@ -293,7 +293,7 @@ export default function TicketManagePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[920px] text-sm">
+          <table data-xb="table" className="w-full min-w-[920px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="w-24 px-4 py-3 font-medium">{t('ticket.id')}</th>
@@ -338,7 +338,7 @@ export default function TicketManagePage() {
                     {renderSortIcon('created_at')}
                   </button>
                 </th>
-                <th className="sticky right-0 w-32 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
+                <th data-xb-sticky="true" className="sticky right-0 w-32 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
                   {t('common.actions')}
                 </th>
               </tr>
@@ -378,7 +378,7 @@ export default function TicketManagePage() {
                     <td className="px-3 py-3 font-mono text-xs text-muted-foreground">
                       {formatUnixTs(ticket.created_at)}
                     </td>
-                    <td className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
+                    <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
                       <div className="inline-flex items-center gap-1">
                         <Button
                           variant="ghost"
@@ -389,7 +389,7 @@ export default function TicketManagePage() {
                           <Eye className="h-4 w-4" />
                         </Button>
                         {ticket.status !== TICKET_STATUS_CLOSED && (
-                          <Button
+                          <Button danger
                             variant="ghost"
                             size="sm"
                             className="text-destructive hover:text-destructive"
@@ -523,7 +523,7 @@ export default function TicketManagePage() {
                       </div>
 
                       {detail.status !== TICKET_STATUS_CLOSED && (
-                        <Button
+                        <Button danger
                           variant="outline"
                           size="sm"
                           className="h-8 text-destructive hover:text-destructive"

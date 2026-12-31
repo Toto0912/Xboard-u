@@ -31,7 +31,7 @@ function Plot({ spec, points }: { spec: PluginChartSpec; points: ChartPoint[] })
 
   function detail(point: ChartPoint) {
     return (
-      <div className="max-w-[min(18rem,64vw)] space-y-2 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md">
+      <div data-xb="tooltip" className="max-w-[min(18rem,64vw)] space-y-2 rounded-lg border bg-popover p-3 text-xs text-popover-foreground shadow-md">
         <p className="break-words font-medium">{point.label}</p>
         {point.values[0] === null ? <span>{t('plugin.emptyList')}</span> : spec.series.map(({ key, title }, i) => (
           <div key={key} className="flex items-center gap-2">
@@ -54,7 +54,10 @@ function Plot({ spec, points }: { spec: PluginChartSpec; points: ChartPoint[] })
       <div
         className="h-72 min-w-0 sm:h-96"
         onPointerDownCapture={(event) => setTrigger(event.pointerType === 'touch' ? 'click' : 'hover')}
-        onBlur={() => setTrigger('hover')}
+        onBlur={(event) => {
+          // A tap can move focus between the SVG and its grid without leaving the plot.
+          if (!event.currentTarget.contains(event.relatedTarget)) setTrigger('hover');
+        }}
       >
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={points} margin={{ left: 0, right: 14, top: 10, bottom: 4 }}>
@@ -127,7 +130,7 @@ export default function PluginChart({ code, path, url, spec }: Props) {
   }
 
   return (
-    <Card>
+    <Card data-xb-protected={query.isError || query.isPaused || undefined}>
       <CardContent className="space-y-5 p-4 text-sm sm:p-6 [&_[role=alert]]:text-destructive">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {range && <DateRangePicker value={range} onChange={setRange} quickRange={preset} className="max-w-full" />}

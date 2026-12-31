@@ -1,5 +1,6 @@
 import { toast } from 'sonner';
 import i18n from '@/i18n';
+import { isNavigating, leaveAdmin } from '@/lib/appearanceRuntime';
 import { getPanelSettings } from '@/lib/settings';
 import { getStoredToken } from '@/lib/storage';
 import { useAuthStore } from '@/stores/auth';
@@ -48,12 +49,25 @@ export interface RequestOptions extends Omit<RequestInit, 'body'> {
   silentError?: boolean;
 }
 
-function redirectToSignIn(): void {
-  useAuthStore.getState().logout();
+// Never let an old tab send a protected request with another account's token.
+function sessionToken(): string {
+  const token = getStoredToken();
+  if (isNavigating() || (token && token !== useAuthStore.getState().token)) {
+    throw new DOMException('Session changed', 'AbortError');
+  }
+  if (token) return token;
+  redirectToSignIn(null);
+  throw new ApiError(i18n.t('http.notLoggedIn'), 401);
+}
+
+function redirectToSignIn(token: string | null): void {
+  const session = useAuthStore.getState();
+  if (token !== getStoredToken() || (token && token !== session.token)) return;
+  session.logout();
+  if (leaveAdmin('expired')) return;
   const hash = window.location.hash.replace(/^#/, '') || '/';
   if (!hash.startsWith('/sign-in')) {
-    const redirect = encodeURIComponent(hash);
-    window.location.replace(`#/sign-in?redirect=${redirect}`);
+    window.location.replace('#/sign-in?redirect=' + encodeURIComponent(hash));
   }
 }
 
@@ -80,12 +94,7 @@ export async function apiRequest<T = unknown>(
   const { body, params, headers: customHeaders, silentError, ...rest } = options;
   const cleanPath = path.split('?')[0];
   const requiresAuth = !AUTH_ALLOWLIST.has(cleanPath);
-  const token = getStoredToken();
-
-  if (requiresAuth && !token) {
-    redirectToSignIn();
-    throw new ApiError(i18n.t('http.notLoggedIn'), 401);
-  }
+  const token = requiresAuth ? sessionToken() : null;
 
   const headers = new Headers(customHeaders);
   headers.set('Accept', 'application/json');
@@ -109,16 +118,23 @@ export async function apiRequest<T = unknown>(
     body: serializedBody,
   });
 
+  if (token && response.status === 401) redirectToSignIn(token);
   let payload: ApiResponse<T> | null = null;
-  const contentType = response.headers.get('content-type') || '';
-  if (contentType.includes('application/json')) {
-    payload = (await response.json()) as ApiResponse<T>;
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (contentType.includes('application/json') || contentType.includes('+json')) {
+    try {
+      payload = (await response.json()) as ApiResponse<T>;
+    } catch (error) {
+      // The proxy may return a truncated error body. Preserve the status, never fake a successful POST.
+      if (rest.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      if (response.ok) throw new ApiError(i18n.t('http.unknownError'), response.status);
+    }
   }
+  rest.signal?.throwIfAborted();
 
   if (!response.ok) {
-    if (requiresAuth && token === getStoredToken()
-      && (response.status === 401 || (response.status === 403 && payload?.message === 'Unauthorized'))) {
-      redirectToSignIn();
+    if (token && response.status === 403 && payload?.message === 'Unauthorized') {
+      redirectToSignIn(token);
     }
 
     const firstValidationError = payload?.errors
@@ -129,11 +145,12 @@ export async function apiRequest<T = unknown>(
       401: i18n.t('http.loginExpired'),
       403: i18n.t('http.noPermission'),
       404: i18n.t('http.notFound'),
+      413: i18n.t('appearance.tooLarge'),
     };
 
     const message =
-      firstValidationError ||
-      payload?.message ||
+      (typeof firstValidationError === 'string' && firstValidationError.trim()) ||
+      (typeof payload?.message === 'string' && payload.message.trim()) ||
       fallbackMessages[response.status] ||
       i18n.t('http.unknownError');
 
@@ -177,12 +194,7 @@ export async function adminApiDownload(
   const { body, params, headers: customHeaders, silentError, fallbackFilename, ...rest } = options;
   const { secure_path } = getPanelSettings();
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  const token = getStoredToken();
-
-  if (!token) {
-    redirectToSignIn();
-    throw new ApiError(i18n.t('http.notLoggedIn'), 401);
-  }
+  const token = sessionToken();
 
   const headers = new Headers(customHeaders);
   headers.set('Authorization', token);
@@ -203,13 +215,14 @@ export async function adminApiDownload(
   });
 
   if (!response.ok) {
+    if (response.status === 401) redirectToSignIn(token);
     let message = i18n.t('http.unknownError');
     try {
       const errJson = (await response.json()) as { message?: string; errors?: Record<string, string[]> };
       const firstErr = errJson?.errors ? Object.values(errJson.errors).flat()[0] : undefined;
       message = firstErr || errJson?.message || message;
-      if (token === getStoredToken() && (response.status === 401 || (response.status === 403 && errJson?.message === 'Unauthorized'))) {
-        redirectToSignIn();
+      if (response.status === 403 && errJson?.message === 'Unauthorized') {
+        redirectToSignIn(token);
       }
     } catch {
       // ignore non-json error body

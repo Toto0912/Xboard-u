@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { Check, Loader2, Palette, Settings, Trash2, Upload } from 'lucide-react';
+import { Palette, Settings } from 'lucide-react';
 import { toast } from 'sonner';
+import i18n from '@/i18n';
 import {
   activateTheme,
   deleteTheme,
@@ -10,49 +11,88 @@ import {
   getThemes,
   saveThemeConfig,
   uploadTheme,
+  writeAppearance,
   type ThemeInfo,
+  type ThemesPayload,
 } from '@/api/theme';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { ThemeSettingsDialog } from '@/components/theme/ThemeSettingsDialog';
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Textarea } from '@/components/ui/textarea';
+  applyStyle, currentAppearance, forcedAppearance, isNavigating, manualReload, reloadAdminSession, reloadDocument,
+} from '@/lib/appearanceRuntime';
 
-/* JSON admin appearance is paused. Keep the original user theme page active.
-import { useIsMutating } from '@tanstack/react-query';
 import {
+  applicationMode,
   appearancesKey,
-  writeAppearance,
+  appearanceWriteKey as mutationKey,
+  canWrite,
+  InvalidAppearanceReview,
+  readyAppearanceList,
   type AppearanceAction,
   type AppearanceList,
-} from '@/api/theme';
+  type ThemeUpdate,
+  type ThemeUpload,
+} from '@/lib/appearance';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ThemeCard, ThemeGrid, ThemeToolbar } from '@/components/theme/ThemeCards';
 import { AdminAppearancePanel } from '@/components/theme/AdminAppearancePanel';
+import { createThemeConfigEditor, hasUserThemeSave, matchesUserTheme } from '@/lib/themeConfig';
 import { getStoredToken } from '@/lib/storage';
+import { useAuthStore } from '@/stores/auth';
 import { ApiError } from '@/lib/api';
 import { canSend } from '@/plugins/cache';
 
-const mutationKey = [...appearancesKey, 'write'] as const;
-const stylesheet = () => document.getElementById('xboard-admin-appearance');
+const userUploadKey = ['admin-themes', 'upload'] as const;
 
-function useAppearanceActions() {
+interface AppearanceWrite {
+  action: AppearanceAction;
+  current: () => boolean;
+  canReload: () => boolean;
+}
+
+function isWriteRejection(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status < 500
+    && (error.businessFailure || error.status >= 400);
+}
+
+// A tab may unmount during preflight. Only leaving the whole page loses the file.
+function useUploadReview(current: () => boolean) {
+  const [update, setUpdate] = useState<Required<ThemeUpload> | null>(null);
+  const mounted = useRef(false);
+  // Record the name synchronously: navigation can precede the next React commit.
+  const pendingName = useRef<string | null>(null);
+  const interrupted = useCallback((name: string) => {
+    if (current()) toast.info(i18n.t('themePage.reviewInterrupted', { name }), { duration: 9000 });
+  }, [current]);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (pendingName.current) interrupted(pendingName.current);
+    };
+  }, [interrupted]);
+
+  function offer(file: File, review: ThemeUpdate) {
+    if (!mounted.current) return interrupted(review.name);
+    pendingName.current = review.name;
+    setUpdate({ file, review });
+  }
+
+  const dismiss = useCallback((reason?: 'stale') => {
+    if (!pendingName.current) return;
+    pendingName.current = null;
+    setUpdate(null);
+    if (reason === 'stale' && current()) toast.error(i18n.t('appearance.reviewStale'));
+  }, [current]);
+
+  return { update, dismiss, offer };
+}
+
+function useAppearanceActions(current: () => boolean) {
+  const review = useUploadReview(current);
   const { t } = useTranslation();
   const client = useQueryClient();
   const submitting = useRef(false);
@@ -61,35 +101,57 @@ function useAppearanceActions() {
   const mutation = useMutation({
     mutationKey,
     retry: false,
+    gcTime: 0,
     networkMode: 'always',
-    mutationFn: writeAppearance,
-    onMutate: () => {
-      const session = getStoredToken();
-      return () => !!session && session === getStoredToken();
+    mutationFn: async ({ action, current }: AppearanceWrite) => {
+      if (!current()) throw new Error('Session changed');
+      return writeAppearance(action);
     },
     // Mutation options survive a route change. Per-call callbacks would be lost on unmount.
-    onSettled: async (result, error, action, sameSession) => {
+    onSettled: async (result, error, { action, current, canReload }) => {
       try {
-        if (!sameSession?.()) return;
+        if (!current()) return;
+        if (result && 'confirmation' in result) {
+          if (action.kind === 'upload') review.offer(action.file, result);
+          return;
+        }
         if (error) {
-          const rejected = error instanceof ApiError && error.status < 500
-            && (error.businessFailure || error.status >= 400);
-          toast.error(rejected ? error.message : t('appearance.unknown'));
+          const rejected = isWriteRejection(error);
+          if (error instanceof InvalidAppearanceReview) toast.error(t('appearance.reviewInvalid'));
+          else if (rejected) toast.error(error.message);
+          else toast.error(t('appearance.unknown'), { duration: 9000 });
           if (rejected && error.status !== 409) return;
         } else {
+          let manual = false;
           if (result) {
-            const style = stylesheet();
-            if (style) {
-              style.textContent = result.css;
-              style.removeAttribute('data-temporary-default');
+            const { active: id, revision, extension } = result;
+            const target = { id, revision, extension };
+            // Only the submitting admin tab can safely replace this document.
+            const safe = canReload() && !hasUserThemeSave() && client.isMutating() === 1;
+            const mode = applicationMode(currentAppearance(), target, forcedAppearance(), safe);
+            if (mode === 'reload' && current() && !forcedAppearance()) {
+              // Preserve only this entry, leaving the router's state and the URL intact.
+              history.replaceState({ ...history.state, xbAdminThemeTab: true }, '');
+              reloadDocument();
+              return;
             }
+            manual = mode === 'manual' || (mode === 'apply' && !applyStyle(target, result));
           }
-          toast.success(t(action.kind === 'activate' ? 'appearance.activated' : 'common.operationSuccess'));
+          const message = action.kind === 'upload'
+            ? action.review ? 'themePage.updateSuccess' : 'themePage.uploadSuccess'
+            : action.kind === 'settings' ? 'common.saveSuccess'
+              : action.kind === 'activate' ? 'appearance.activated' : 'common.operationSuccess';
+          if (manual) {
+            toast.info(t('appearance.savedReload'), {
+              duration: 12000,
+              action: { label: t('appearance.reload'), onClick: manualReload },
+            });
+          } else toast.success(t(message));
         }
 
         const filter = { queryKey: appearancesKey, exact: true };
         await client.cancelQueries(filter);
-        if (!sameSession()) return;
+        if (!current()) return;
         if (!error) {
           client.setQueryData<AppearanceList>(appearancesKey, (old) => old && ({
             ...old, active: result?.active ?? old.active, saved: true,
@@ -103,37 +165,91 @@ function useAppearanceActions() {
     },
   });
 
-  function submit(action: AppearanceAction) {
-    if (submitting.current || client.isMutating({ mutationKey, exact: true })) return;
-    const state = client.getQueryState<AppearanceList>(appearancesKey);
-    if (state?.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated || !state.data || state.data.saved) return;
-    if (action.kind !== 'upload' && !state.data.themes.some((item) => item.id === action.id)) return;
-    if (action.kind === 'delete' && (action.id === 'default' || state.data.active === action.id)) return;
+  function submit(action: AppearanceAction, canReload: () => boolean, closeSettings?: () => void) {
+    if (!current() || submitting.current || client.isMutating({ mutationKey, exact: true })) return;
+    const data = readyAppearanceList(client);
+    if (!data || !canWrite(data, action)) return;
     if (!canSend()) {
       toast.error(t('plugin.offline'));
       return;
     }
     submitting.current = true;
-    mutation.mutate(action);
+    mutation.mutate({ action, current, canReload }, {
+      onSettled: (_, error) => {
+        // A validation error can be corrected in place. Never resubmit an uncertain or stale write.
+        if (closeSettings && (!current() || !error || !isWriteRejection(error) || error.status !== 422)) closeSettings();
+      },
+    });
+    if (action.kind === 'upload' && action.review) review.dismiss();
   }
-  return { pending, submit };
+  return { pending, submit, current, review };
 }
-*/
 
+// The tab's identity comes from the auth store. Other tabs can change localStorage
+// before this tab receives the storage event, so check both at each async boundary.
 export default function ThemeConfigPage() {
+  const client = useQueryClient();
+  const session = useAuthStore((state) => state.token);
+  const [changed, setChanged] = useState(false);
+  const reloading = useRef(false);
+  const mounted = useRef(false);
+  const current = useCallback(() => {
+    if (!session || isNavigating() || reloading.current || session !== useAuthStore.getState().token) return false;
+    if (session === getStoredToken()) return true;
+    if (mounted.current) {
+      reloading.current = true;
+      setChanged(true);
+      const filter = { queryKey: appearancesKey, exact: true };
+      void client.cancelQueries(filter);
+      client.removeQueries(filter);
+      reloadAdminSession();
+    }
+    return false;
+  }, [client, session]);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    window.addEventListener('storage', current);
+    current();
+    return () => {
+      mounted.current = false;
+      window.removeEventListener('storage', current);
+    };
+  }, [current]);
+
+  return !session || changed ? null : <ThemeConfigContent key={session} current={current} />;
+}
+
+function ThemeConfigContent({ current }: { current: () => boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  // const appearance = useAppearanceActions();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const appearance = useAppearanceActions(current);
+  const userReview = useUploadReview(current);
+  const temporary = forcedAppearance();
+  const [initialTab] = useState(() => temporary || history.state?.xbAdminThemeTab === true ? 'admin' : 'user');
+  useLayoutEffect(() => {
+    // Consume after mount, not in the initializer (StrictMode can call it twice).
+    const { xbAdminThemeTab, ...state } = history.state ?? {};
+    if (xbAdminThemeTab === true) history.replaceState(state, '');
+  }, []);
+  const uploading = useIsMutating({ mutationKey: userUploadKey, exact: true }) > 0;
 
-  const [configTheme, setConfigTheme] = useState<{ key: string; info: ThemeInfo } | null>(null);
-  const [themeValues, setThemeValues] = useState<Record<string, unknown>>({});
-  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [editor] = useState(() => createThemeConfigEditor(getThemeConfig, saveThemeConfig));
+  useLayoutEffect(() => editor.close, [editor]);
+  const [configTheme, setConfigTheme] = useState<{
+    info: ThemeInfo;
+    request: ReturnType<typeof editor.open>;
+  } | null>(null);
+  const [themeValues, setThemeValues] = useState<Record<string, unknown> | null>(null);
+  const [savingConfig, setSavingConfig] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const themesQuery = useQuery({
     queryKey: ['admin-themes'],
     queryFn: getThemes,
+    // Failed reads already show a toast. Let the reviewer retry from the toolbar.
+    ...(userReview.update && { retry: false }),
+    refetchOnReconnect: userReview.update ? 'always' : true,
   });
 
   const invalidateAll = () => {
@@ -150,12 +266,46 @@ export default function ThemeConfigPage() {
   });
 
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadTheme(file),
-    onSuccess: () => {
-      toast.success(t('themePage.uploadSuccess'));
-      invalidateAll();
+    mutationKey: userUploadKey,
+    networkMode: 'always',
+    retry: false,
+    gcTime: 0,
+    mutationFn: ({ upload, current }: { upload: ThemeUpload; current: () => boolean }) => {
+      if (!current()) throw new Error('Session changed');
+      return uploadTheme(upload);
+    },
+    onSettled: async (review, error, { upload, current }) => {
+      if (!current()) return;
+      if (review) {
+        userReview.offer(upload.file, review);
+        return;
+      }
+      if (error) {
+        const rejected = isWriteRejection(error);
+        toast.error(rejected ? error.message : t('appearance.unknown'));
+        if (rejected && error.status !== 409) return;
+      } else {
+        toast.success(t(upload.review ? 'themePage.updateSuccess' : 'themePage.uploadSuccess'));
+      }
+      await queryClient.cancelQueries({ queryKey: ['admin-themes'] });
+      if (current()) invalidateAll();
     },
   });
+
+  function submitUpload(upload: ThemeUpload) {
+    if (!current() || queryClient.isMutating({ mutationKey: userUploadKey, exact: true })) return;
+    if (!canSend()) {
+      toast.error(t('plugin.offline'));
+      return;
+    }
+    if (upload.review) {
+      const state = queryClient.getQueryState<ThemesPayload>(['admin-themes']);
+      if (state?.status !== 'success' || state.fetchStatus !== 'idle' || !state.data) return;
+      if (!matchesUserTheme(state.data, upload.review)) return userReview.dismiss('stale');
+    }
+    uploadMutation.mutate({ upload, current });
+    if (upload.review) userReview.dismiss();
+  }
 
   const deleteMutation = useMutation({
     mutationFn: (name: string) => deleteTheme(name),
@@ -166,78 +316,79 @@ export default function ThemeConfigPage() {
     },
   });
 
-  const saveConfigMutation = useMutation({
-    mutationFn: () => {
-      if (!configTheme) return Promise.resolve({});
-      return saveThemeConfig(configTheme.key, themeValues);
-    },
-    onSuccess: () => {
-      toast.success(t('common.saveSuccess'));
-      setConfigTheme(null);
-      invalidateAll();
-    },
-  });
+  function closeConfigDialog() {
+    editor.close();
+    setConfigTheme(null);
+    setThemeValues(null);
+    setSavingConfig(false);
+  }
 
-  const openConfigDialog = async (key: string, info: ThemeInfo) => {
-    setConfigTheme({ key, info });
-    setLoadingConfig(true);
+  async function openConfigDialog(key: string, info: ThemeInfo) {
+    const request = editor.open(key, info.configs ?? []);
+    setConfigTheme({ info, request });
+    setThemeValues(null);
+    setSavingConfig(false);
     try {
-      const current = await getThemeConfig(key);
-      const merged: Record<string, unknown> = { ...current };
-      for (const field of info.configs ?? []) {
-        if (merged[field.field_name] === undefined) {
-          merged[field.field_name] = field.default_value ?? '';
-        }
-      }
-      setThemeValues(merged);
-    } catch {
-      setConfigTheme(null);
-    } finally {
-      setLoadingConfig(false);
+      const values = await request.load();
+      if (!request.signal.aborted && current()) setThemeValues(values);
+    } catch (error) {
+      if (request.signal.aborted || !current()) return;
+      closeConfigDialog();
+      toast.error(error instanceof Error ? error.message : t('http.unknownError'));
     }
-  };
+  }
+
+  async function submitConfig() {
+    if (!configTheme || !themeValues || savingConfig) return;
+    if (!canSend()) return toast.error(t('plugin.offline'));
+    const { request } = configTheme;
+    if (!current()) return;
+    const pending = request.save(themeValues);
+    if (!pending) return;
+    setSavingConfig(true);
+    const failure = await pending.then(() => null, (error: unknown) => ({ error }));
+    const target = request.saveTarget(current());
+    if (target === 'ignore') return;
+    if (target === 'close') return closeConfigDialog();
+
+    if (failure) {
+      const { error } = failure;
+      if (target === 'background') {
+        const key = isWriteRejection(error) ? 'themePage.saveRejected' : 'themePage.saveUnconfirmed';
+        toast.error(t(key, { name: request.name }), { duration: 9000 });
+        return;
+      }
+      setSavingConfig(false);
+      toast.error(error instanceof Error ? error.message : t('http.unknownError'));
+      return;
+    }
+    invalidateAll();
+    if (target === 'background') return;
+    toast.success(t('common.saveSuccess'));
+    closeConfigDialog();
+  }
 
   const themes = Object.entries(themesQuery.data?.themes ?? {});
   const activeName = themesQuery.data?.active;
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('nav.themeConfig')}</h1>
-          <p className="text-sm text-muted-foreground">{t('themePage.subtitle')}</p>
-        </div>
-        <div>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".zip"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) uploadMutation.mutate(file);
-              e.target.value = '';
-            }}
-          />
-          <Button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploadMutation.isPending}
-          >
-            {uploadMutation.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Upload className="h-4 w-4" />
-            )}
-            {t('themePage.upload')}
-          </Button>
-        </div>
-      </div>
+  const userPending = activateMutation.isPending || uploading || deleteMutation.isPending;
+  const userThemes = (
+    <div className="space-y-5">
+      <ThemeToolbar
+        subtitle={t('themePage.subtitle')}
+        onRefresh={() => void themesQuery.refetch()}
+        refreshDisabled={themesQuery.isFetching || userPending}
+        accept=".zip"
+        onUpload={submitUpload}
+        review={userReview}
+        reviewFields={(review) => themesQuery.data && matchesUserTheme(themesQuery.data, review) ? [] : null}
+        listBlocked={themesQuery.isError || themesQuery.isPaused}
+        uploadDisabled={userPending || themesQuery.isFetching}
+        uploading={uploading}
+      />
 
       {themesQuery.isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <Skeleton className="h-52 w-full" />
-          <Skeleton className="h-52 w-full" />
-        </div>
+        <ThemeGrid />
       ) : themes.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-2 py-14 text-muted-foreground">
@@ -246,187 +397,66 @@ export default function ThemeConfigPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {themes.map(([key, theme]) => {
-            const isActive = activeName === key;
-            return (
-              <Card key={key} className="flex flex-col justify-between">
-                <CardHeader className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <CardTitle className="text-base">{theme.name || key}</CardTitle>
-                      <div className="mt-1 text-xs text-muted-foreground">
-                        v{theme.version || '1.0.0'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <Badge variant="outline">
-                        {theme.is_system ? t('themePage.system') : t('themePage.custom')}
-                      </Badge>
-                      {isActive && (
-                        <Badge variant="success" className="gap-1">
-                          <Check className="h-3 w-3" />
-                          {t('themePage.active')}
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                  <CardDescription>{theme.description || '—'}</CardDescription>
-                </CardHeader>
-
-                <CardContent className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                  <div className="flex items-center gap-2">
-                    {!isActive && (
-                      <Button
-                        size="sm"
-                        disabled={activateMutation.isPending}
-                        onClick={() => activateMutation.mutate(key)}
-                      >
-                        {t('themePage.activate')}
-                      </Button>
-                    )}
-                    {theme.configs && theme.configs.length > 0 && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => void openConfigDialog(key, theme)}
-                      >
-                        <Settings className="h-3.5 w-3.5" />
-                        {t('themePage.configure')}
-                      </Button>
-                    )}
-                  </div>
-
-                  {theme.can_delete && !isActive && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-destructive hover:text-destructive"
-                      onClick={() => setDeleting(key)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+        <ThemeGrid>
+          {themes.map(([key, theme]) => (
+            <ThemeCard
+              key={key}
+              name={theme.name || key}
+              meta={'v' + (theme.version || '1.0.0')}
+              description={theme.description}
+              builtIn={theme.is_system}
+              active={activeName === key}
+              disabled={userPending}
+              onActivate={() => activateMutation.mutate(key)}
+              onDelete={theme.can_delete ? () => setDeleting(key) : undefined}
+            >
+              {theme.configs && theme.configs.length > 0 && (
+                <Button variant="outline" size="sm" disabled={userPending} onClick={() => void openConfigDialog(key, theme)}>
+                  <Settings />{t('themePage.configure')}
+                </Button>
+              )}
+            </ThemeCard>
+          ))}
+        </ThemeGrid>
       )}
+    </div>
+  );
 
-      {/* JSON admin appearance tabs are paused.
-      {stylesheet()?.hasAttribute('data-temporary-default') && (
+  return (
+    <div className="space-y-6">
+      <h1 className="text-2xl font-semibold tracking-tight">{t('nav.themeConfig')}</h1>
+      {temporary && (
         <p role="status" className="rounded-md border border-border bg-muted p-3 text-sm">{t('appearance.temporary')}</p>
       )}
-      <Tabs defaultValue="user" className="space-y-5">
+      <Tabs defaultValue={initialTab} className="space-y-5" onValueChange={(value) => {
+        if (value === 'user' && userReview.update) void themesQuery.refetch({ cancelRefetch: false });
+      }}>
         <TabsList className="h-auto max-w-full">
           <TabsTrigger value="user" className="min-w-0 whitespace-normal">{t('appearance.userTab')}</TabsTrigger>
           <TabsTrigger value="admin" className="min-w-0 whitespace-normal">{t('appearance.adminTab')}</TabsTrigger>
         </TabsList>
         <TabsContent value="user">{userThemes}</TabsContent>
-        <TabsContent value="admin"><AdminAppearancePanel {...appearance} /></TabsContent>
+        <TabsContent value="admin">
+          <AdminAppearancePanel
+            {...appearance}
+            temporary={temporary}
+            busyElsewhere={!!(userReview.update || configTheme || deleting || userPending)}
+          />
+        </TabsContent>
       </Tabs>
-      */}
 
-      <Dialog open={Boolean(configTheme)} onOpenChange={(open) => !open && setConfigTheme(null)}>
-        <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>
-              {configTheme?.info.name || configTheme?.key} — {t('themePage.configure')}
-            </DialogTitle>
-            <DialogDescription>{t('themePage.configDesc')}</DialogDescription>
-          </DialogHeader>
-
-          {loadingConfig ? (
-            <Skeleton className="h-36 w-full" />
-          ) : (
-            <form
-              className="space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveConfigMutation.mutate();
-              }}
-            >
-              {(configTheme?.info.configs ?? []).map((field) => {
-                const value = String(themeValues[field.field_name] ?? '');
-                if (field.field_type === 'select' && field.select_options) {
-                  return (
-                    <div key={field.field_name} className="space-y-1.5">
-                      <Label>{field.label}</Label>
-                      <Select
-                        value={value}
-                        onValueChange={(v) =>
-                          setThemeValues((prev) => ({ ...prev, [field.field_name]: v }))
-                        }
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder={field.placeholder} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Object.entries(field.select_options).map(([optVal, optLabel]) => (
-                            <SelectItem key={optVal} value={optVal}>
-                              {optLabel}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  );
-                }
-
-                if (field.field_type === 'textarea') {
-                  return (
-                    <div key={field.field_name} className="space-y-1.5">
-                      <Label>{field.label}</Label>
-                      <Textarea
-                        rows={5}
-                        placeholder={field.placeholder}
-                        value={value}
-                        onChange={(e) =>
-                          setThemeValues((prev) => ({
-                            ...prev,
-                            [field.field_name]: e.target.value,
-                          }))
-                        }
-                      />
-                    </div>
-                  );
-                }
-
-                return (
-                  <div key={field.field_name} className="space-y-1.5">
-                    <Label>{field.label}</Label>
-                    <Input
-                      placeholder={field.placeholder}
-                      value={value}
-                      onChange={(e) =>
-                        setThemeValues((prev) => ({
-                          ...prev,
-                          [field.field_name]: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                );
-              })}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setConfigTheme(null)}
-                >
-                  {t('common.cancel')}
-                </Button>
-                <Button type="submit" disabled={saveConfigMutation.isPending}>
-                  {saveConfigMutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {t('common.save')}
-                </Button>
-              </div>
-            </form>
-          )}
-        </DialogContent>
-      </Dialog>
+      {configTheme && (
+        <ThemeSettingsDialog
+          name={configTheme.info.name || configTheme.request.name}
+          description={t('themePage.configDesc')}
+          fields={configTheme.info.configs ?? []}
+          values={themeValues}
+          saving={savingConfig}
+          onChange={(key, value) => setThemeValues((prev) => ({ ...prev, [key]: value }))}
+          onSave={() => void submitConfig()}
+          onClose={closeConfigDialog}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(deleting)}

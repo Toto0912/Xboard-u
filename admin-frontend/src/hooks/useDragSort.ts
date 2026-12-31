@@ -2,6 +2,7 @@ import { useCallback, useState, type DragEvent } from 'react';
 
 export interface DragSortRowProps {
   draggable: boolean;
+  'data-xb-protected'?: boolean;
   onDragStart?: (e: DragEvent<HTMLTableRowElement>) => void;
   onDragOver?: (e: DragEvent<HTMLTableRowElement>) => void;
   onDrop?: (e: DragEvent<HTMLTableRowElement>) => void;
@@ -45,6 +46,7 @@ export function useDragSort<T extends { id: number }>() {
 
       return {
         draggable: true,
+        'data-xb-protected': isDragging || isOver || undefined,
         onDragStart: (e: DragEvent<HTMLTableRowElement>) => {
           setDragIndex(index);
           e.dataTransfer.effectAllowed = 'move';

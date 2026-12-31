@@ -305,7 +305,7 @@ export default function CouponManagePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[960px] text-sm">
+          <table data-xb="table" className="w-full min-w-[960px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">
@@ -352,7 +352,7 @@ export default function CouponManagePage() {
                 </th>
                 <th className="px-3 py-3 font-medium">{t('coupon.limitUsePerUser')}</th>
                 <th className="px-3 py-3 font-medium">{t('coupon.validity')}</th>
-                <th className="sticky right-0 w-24 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
+                <th data-xb-sticky="true" className="sticky right-0 w-24 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
                   {t('common.actions')}
                 </th>
               </tr>
@@ -406,7 +406,7 @@ export default function CouponManagePage() {
                       <div>{formatTimestamp(coupon.started_at)}</div>
                       <div>~ {formatTimestamp(coupon.ended_at)}</div>
                     </td>
-                    <td className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
+                    <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
                       <div className="inline-flex items-center gap-1">
                         <Button
                           variant="ghost"
@@ -416,7 +416,7 @@ export default function CouponManagePage() {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <Button
+                        <Button danger
                           variant="ghost"
                           size="sm"
                           className="text-destructive hover:text-destructive"

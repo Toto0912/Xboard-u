@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
+import { permits, stopAction, trackAction } from '@/lib/motionActions';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import * as Drawer from '@radix-ui/react-dialog';
 import * as Collapsible from '@radix-ui/react-collapsible';
 import { ChevronDown, ChevronRight, FileText, Folder, Plug, Settings, Users, X } from 'lucide-react';
 import { usePluginNavigation } from '@/plugins/PluginNavigation';
@@ -27,6 +29,8 @@ function PluginLink({ item, collapsed, onNavigate }: {
   const Icon = pluginIcons.get(item.icon ?? '') ?? Plug;
   const link = (
     <Link
+      data-xb="menu-item"
+      data-xb-collapsed={collapsed || undefined}
       to={item.href}
       onClick={onNavigate}
       aria-label={item.title}
@@ -72,6 +76,37 @@ function SidebarGroup({
     'title' in c ? current.menu?.href === c.href : c.href === location.pathname);
   const [open, setOpen] = useState(true);
   const GroupIcon = group.icon;
+  const body = useRef<HTMLDivElement>(null);
+  const [startHeight, setStartHeight] = useState<number | null>(null);
+  const moving = startHeight !== null;
+
+  function toggle(next: boolean) {
+    // A plugin may have added rows since the last Radix measurement.
+    const node = body.current;
+    setStartHeight(node && permits('menu') ? node.getBoundingClientRect().height : null);
+    setOpen(next);
+  }
+
+  useLayoutEffect(() => {
+    if (!moving) return;
+    const node = body.current;
+    let current = true;
+    const done = () => { if (current) setStartHeight(null); };
+    // Radix temporarily disables animation while measuring. Track the animation
+    // after that commit, not the transient one that was just cancelled.
+    queueMicrotask(() => {
+      if (!current) return;
+      const slide = node?.getAnimations?.().find((item) =>
+        'animationName' in item && item.animationName === (open ? 'xb-menu-open' : 'xb-menu-close'));
+      if (!node || !slide) return done();
+      trackAction(node, slide);
+      void slide.finished.then(done, done);
+    });
+    return () => {
+      current = false;
+      if (node) stopAction(node);
+    };
+  }, [moving, open, collapsed]);
 
   if (collapsed) {
     return (
@@ -86,6 +121,8 @@ function SidebarGroup({
             <Tooltip key={child.id} delayDuration={150}>
               <TooltipTrigger asChild>
                 <NavLink
+                  data-xb="menu-item"
+                  data-xb-collapsed={collapsed || undefined}
                   to={child.href}
                   onClick={onNavigate}
                   className={cn(
@@ -107,8 +144,10 @@ function SidebarGroup({
   }
 
   return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} className="space-y-0.5">
+    <Collapsible.Root open={open} onOpenChange={toggle} className="space-y-0.5">
       <Collapsible.Trigger
+        data-xb="menu-group"
+        data-active={hasActiveChild || undefined}
         className={cn(
           'flex w-full items-center justify-between rounded-md px-2.5 py-2 text-xs font-medium tracking-wide transition-colors cursor-pointer',
           hasActiveChild
@@ -122,7 +161,14 @@ function SidebarGroup({
         </span>
         {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
       </Collapsible.Trigger>
-      <Collapsible.Content className="space-y-0.5 pl-3">
+      <Collapsible.Content
+        ref={body}
+        forceMount={moving || undefined}
+        data-xb-slide={moving || undefined}
+        style={moving ? { '--xb-menu-from': String(startHeight) + 'px' } as CSSProperties : undefined}
+        inert={!open}
+        className="space-y-0.5 pl-3"
+      >
         {children.map((child) => {
           if ('title' in child) {
             return <PluginLink key={child.id} item={child} collapsed={collapsed} onNavigate={onNavigate} />;
@@ -130,6 +176,8 @@ function SidebarGroup({
           const Icon = child.icon;
           return (
             <NavLink
+              data-xb="menu-item"
+              data-xb-collapsed={collapsed || undefined}
               key={child.id}
               to={child.href}
               onClick={onNavigate}
@@ -167,11 +215,11 @@ function SidebarContent({
     ? version.startsWith('v')
       ? version
       : `v${version}`
-    : 'v2.5.3';
+    : 'v2.5.4';
   const setMobileOpen = useUiStore((s) => s.setMobileSidebarOpen);
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full min-h-0 flex-col">
       <div
         className={cn(
           'flex h-14 items-center border-b border-sidebar-border px-3',
@@ -200,7 +248,7 @@ function SidebarContent({
         )}
       </div>
 
-      <nav className="flex-1 space-y-1.5 overflow-y-auto px-2.5 py-3">
+      <nav className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2.5 py-3">
         {ADMIN_NAVIGATION.map((item) => {
           if (isNavGroup(item)) {
             return (
@@ -219,6 +267,8 @@ function SidebarContent({
               <Tooltip key={item.id} delayDuration={150}>
                 <TooltipTrigger asChild>
                   <NavLink
+                    data-xb="menu-item"
+                    data-xb-collapsed={collapsed || undefined}
                     to={item.href}
                     end
                     onClick={onNavigate}
@@ -241,6 +291,8 @@ function SidebarContent({
 
           return (
             <NavLink
+              data-xb="menu-item"
+              data-xb-collapsed={collapsed || undefined}
               key={item.id}
               to={item.href}
               end
@@ -294,7 +346,8 @@ function SidebarContent({
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ desktopRef }: { desktopRef: Ref<HTMLElement> }) {
+  const { t } = useTranslation();
   const collapsed = useUiStore((s) => s.sidebarCollapsed);
   const mobileOpen = useUiStore((s) => s.mobileSidebarOpen);
   const setMobileOpen = useUiStore((s) => s.setMobileSidebarOpen);
@@ -314,27 +367,33 @@ export function Sidebar() {
   return (
     <>
       <aside
+        ref={desktopRef}
+        data-xb="sidebar"
+        data-xb-expanded={!collapsed}
         className={cn(
-          'hidden shrink-0 border-r border-sidebar-border transition-all duration-200 lg:block',
-          collapsed ? 'w-16' : 'w-60',
+          'hidden shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground transition-all duration-200 lg:block',
+          collapsed && 'w-16',
         )}
       >
         <SidebarContent collapsed={collapsed} />
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-black/50"
-            onClick={() => setMobileOpen(false)}
-          />
-          <aside className="relative z-10 w-64 border-r border-sidebar-border bg-sidebar shadow-xl">
-            <SidebarContent
-              collapsed={false}
-              showCloseButton
-              onNavigate={() => setMobileOpen(false)}
-            />
-          </aside>
+        <div className="mobile-sidebar-drawer fixed inset-0 z-50 flex lg:hidden">
+          <Drawer.Content
+            asChild
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              // Ctrl/Cmd+K transfers focus directly to the search dialog.
+              if (useUiStore.getState().searchOpen) event.preventDefault();
+            }}
+          >
+            <aside data-xb="sidebar" className="relative z-10 shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground shadow-xl">
+              <Drawer.Title className="sr-only">{t('search.title')}</Drawer.Title>
+              <SidebarContent collapsed={false} showCloseButton onNavigate={() => setMobileOpen(false)} />
+            </aside>
+          </Drawer.Content>
+          <Drawer.Overlay className="flex-1 bg-black/50" />
         </div>
       )}
     </>

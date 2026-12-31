@@ -549,7 +549,7 @@ export default function GiftCardManagePage() {
                 ))}
               </div>
             ) : (
-              <table className="w-full min-w-[880px] text-sm">
+              <table data-xb="table" className="w-full min-w-[880px] text-sm">
                 <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3 font-medium">ID</th>
@@ -559,7 +559,7 @@ export default function GiftCardManagePage() {
                     <th className="px-3 py-3 font-medium">{t('giftCard.rewards')}</th>
                     <th className="px-3 py-3 font-medium">{t('serverNode.sort')}</th>
                     <th className="px-3 py-3 font-medium">{t('order.createdAt')}</th>
-                    <th className="sticky right-0 w-32 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
+                    <th data-xb-sticky="true" className="sticky right-0 w-32 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
                       {t('common.actions')}
                     </th>
                   </tr>
@@ -622,7 +622,7 @@ export default function GiftCardManagePage() {
                           <td className="px-3 py-3 text-xs text-muted-foreground">
                             {formatTimestamp(tpl.created_at)}
                           </td>
-                          <td className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
+                          <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
                             <div className="inline-flex items-center gap-1">
                               <Button
                                 variant="ghost"
@@ -640,7 +640,7 @@ export default function GiftCardManagePage() {
                               >
                                 <Pencil className="h-4 w-4" />
                               </Button>
-                              <Button
+                              <Button danger
                                 variant="ghost"
                                 size="sm"
                                 className="text-destructive hover:text-destructive"
@@ -759,7 +759,7 @@ export default function GiftCardManagePage() {
                 ))}
               </div>
             ) : (
-              <table className="w-full min-w-[960px] text-sm">
+              <table data-xb="table" className="w-full min-w-[960px] text-sm">
                 <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-4 py-3 font-medium">ID</th>
@@ -770,7 +770,7 @@ export default function GiftCardManagePage() {
                     <th className="px-3 py-3 font-medium">{t('giftCard.expiresAt')}</th>
                     <th className="px-3 py-3 font-medium">{t('giftCard.usageProgress')}</th>
                     <th className="px-3 py-3 font-medium">{t('order.createdAt')}</th>
-                    <th className="sticky right-0 w-28 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
+                    <th data-xb-sticky="true" className="sticky right-0 w-28 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
                       {t('common.actions')}
                     </th>
                   </tr>
@@ -825,7 +825,7 @@ export default function GiftCardManagePage() {
                         <td className="px-3 py-3 text-xs text-muted-foreground">
                           {formatTimestamp(code.created_at)}
                         </td>
-                        <td className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
+                        <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
                           <div className="inline-flex items-center gap-1">
                             {(code.status === 0 || code.status === 3) && (
                               <Switch
@@ -838,7 +838,7 @@ export default function GiftCardManagePage() {
                                 }
                               />
                             )}
-                            <Button
+                            <Button danger
                               variant="ghost"
                               size="sm"
                               className="text-destructive hover:text-destructive"
@@ -902,7 +902,7 @@ export default function GiftCardManagePage() {
           </div>
 
           <div className="overflow-x-auto rounded-lg border bg-card/60">
-            <table className="w-full min-w-[720px] text-sm">
+            <table data-xb="table" className="w-full min-w-[720px] text-sm">
               <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-medium">ID</th>

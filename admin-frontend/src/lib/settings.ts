@@ -1,8 +1,11 @@
 import { create } from 'zustand';
+import type { AppearanceDescriptor, RuntimeAppearance } from '@/lib/appearance';
 
 export interface PanelSettings {
   base_url: string;
   title: string;
+  appearance?: RuntimeAppearance | null;
+  appearanceExtension?: AppearanceDescriptor | null;
   version: string;
   currency: string;
   currency_symbol: string;
@@ -35,9 +38,11 @@ export function getPanelSettings(): PanelSettings {
   return {
     base_url: baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`,
     title: raw.title || 'Xboard',
+    appearance: raw.appearance,
+    appearanceExtension: raw.appearanceExtension,
     currency: raw.currency || 'CNY',
     currency_symbol: useCurrencySymbol.getState(),
-    version: raw.version || 'v2.5.3',
+    version: raw.version || 'v2.5.4',
     logo: raw.logo || undefined,
     timezone: raw.timezone || 'Asia/Shanghai',
     secure_path: securePath.replace(/^\/+|\/+$/g, ''),

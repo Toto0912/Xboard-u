@@ -14,6 +14,7 @@ interface ConfirmDialogProps {
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  warning?: string;
   confirmLabel?: string;
   destructive?: boolean;
   loading?: boolean;
@@ -25,6 +26,7 @@ export function ConfirmDialog({
   onOpenChange,
   title,
   description,
+  warning,
   confirmLabel,
   destructive = true,
   loading = false,
@@ -34,16 +36,20 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent data-xb-no-motion="" className="max-h-[85vh] max-w-md grid-cols-1 overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogTitle className="wrap-anywhere pr-5">{title}</DialogTitle>
+          <DialogDescription className="wrap-anywhere whitespace-pre-line">
+            {description}
+            {warning && <strong className="mt-3 block text-foreground">{warning}</strong>}
+          </DialogDescription>
         </DialogHeader>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={loading}>
             {t('common.cancel')}
           </Button>
           <Button
+            danger
             variant={destructive ? 'destructive' : 'default'}
             onClick={onConfirm}
             disabled={loading}

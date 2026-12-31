@@ -11,7 +11,7 @@ export const TooltipContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
 >(({ className, sideOffset = 6, ...props }, ref) => (
   <TooltipPrimitive.Portal>
-    <TooltipPrimitive.Content
+    <TooltipPrimitive.Content data-xb="tooltip"
       ref={ref}
       sideOffset={sideOffset}
       className={cn(

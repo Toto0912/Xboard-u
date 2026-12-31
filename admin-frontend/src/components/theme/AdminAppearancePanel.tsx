@@ -1,57 +1,84 @@
-/* JSON admin appearance is paused together with its tab in ThemeConfigPage.
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Loader2, Moon, Palette, RotateCcw, Sun, Trash2, Upload } from 'lucide-react';
-import { appearancesKey, getAppearances, type AppearanceAction, type AppearanceCard, type Swatches } from '@/api/theme';
+import { useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Copy, RotateCcw, Settings, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { currentAppearance, manualReload, recoveryAddress, reloadDocument } from '@/lib/appearanceRuntime';
+import { getAppearances } from '@/api/theme';
+import {
+  InvalidAppearanceData, appearanceFields, appearancesKey, appearanceWriteKey, canWrite, currentReviewFields, formSettings, hasBackground, isZip, validBackground,
+  sameAppearance, type AppearanceAction, type AppearanceCard, type ThemeUpload,
+} from '@/lib/appearance';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
-import { Badge } from '@/components/ui/badge';
+import { extensionWarning, ThemeCard, ThemeGrid, ThemeToolbar, type ThemeReview } from '@/components/theme/ThemeCards';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Skeleton } from '@/components/ui/skeleton';
+import { Card, CardContent } from '@/components/ui/card';
 import { ApiError } from '@/lib/api';
-import { cn } from '@/lib/utils';
+import { ThemeSettingsDialog } from '@/components/theme/ThemeSettingsDialog';
 
-const samples = ['primary', 'background', 'sidebar', 'card'] as const;
-
-function Colors({ mode, colors }: { mode: 'light' | 'dark'; colors?: Swatches }) {
+function RecoveryLink() {
   const { t } = useTranslation();
-  const Icon = mode === 'light' ? Sun : Moon;
-  const present = samples.filter((key) => colors?.[key]);
+  const [fallback, setFallback] = useState('');
+  async function copyLink() {
+    const url = recoveryAddress();
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success(t('appearance.copied'));
+    } catch {
+      setFallback(url);
+    }
+  }
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-      <span className="flex min-w-14 items-center gap-1.5"><Icon size={14} />{t('appearance.' + mode)}</span>
-      {present.length > 0 && (
-        <div className="flex gap-1.5">
-          {samples.map((key) => {
-            const color = colors?.[key];
-            const label = t('appearance.' + key) + ' · ' + (color ?? t('appearance.inherit'));
-            return (
-              <span key={key} title={label} aria-label={label} role="img"
-                className={cn('h-5 w-7 rounded-sm border border-foreground/20', !color && 'border-dashed')}
-                style={{ backgroundColor: color }} />
-            );
-          })}
-        </div>
-      )}
-      {present.length < samples.length && <span>{t(present.length ? 'appearance.partial' : 'appearance.inherit')}</span>}
+    <div data-xb-recovery="true" className="space-y-2 text-foreground">
+      <Button data-xb-protected="true" variant="link" className="h-auto max-w-full whitespace-normal rounded-md bg-card px-2 py-1 text-xs" onClick={() => void copyLink()}>
+        <Copy />{t('appearance.recovery')}
+      </Button>
+      {fallback && <input readOnly value={fallback} aria-label={t('appearance.recovery')}
+        className="block w-full rounded border bg-card p-2 text-xs" onFocus={(e) => e.currentTarget.select()} />}
     </div>
   );
 }
 
 interface Props {
   pending: boolean;
-  submit: (action: AppearanceAction) => void;
+  current: () => boolean;
+  submit: (action: AppearanceAction, canReload: () => boolean, closeSettings?: () => void) => void;
+  review: ThemeReview;
+  temporary: boolean;
+  busyElsewhere: boolean;
 }
 
-export function AdminAppearancePanel({ pending, submit }: Props) {
+export function AdminAppearancePanel({ pending, submit: start, current, review, temporary, busyElsewhere }: Props) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [deleting, setDeleting] = useState<AppearanceCard | null>(null);
+  const [editor, setEditor] = useState<{
+    action: Extract<AppearanceAction, { kind: 'settings' }>;
+    invalid?: boolean;
+  } | null>(null);
+  const [confirmation, setConfirmation] = useState<Extract<AppearanceAction, { kind: 'delete' | 'activate' }> | null>(null);
+  const [returnTo, setReturnTo] = useState<AppearanceCard | null>(null);
+  // Radix unmounts this panel on a tab change. A new instance cannot unlock an old callback.
+  const reloadAllowed = useRef(false);
+  useLayoutEffect(() => {
+    reloadAllowed.current = !busyElsewhere && !review.update && !editor && !confirmation && !returnTo;
+    return () => { reloadAllowed.current = false; };
+  });
+  function submit(action: AppearanceAction, closeSettings?: () => void) {
+    start(action, () => reloadAllowed.current && window.location.hash.split('?')[0] === '#/config/theme', closeSettings);
+  }
+
+  const [uploading] = useMutationState({
+    filters: { mutationKey: appearanceWriteKey, exact: true, status: 'pending' },
+    select: (mutation) => {
+      const action = (mutation.state.variables as { action: AppearanceAction }).action;
+      return action.kind === 'upload' ? action.file.name : null;
+    },
+  });
   const query = useQuery({
     queryKey: appearancesKey,
-    queryFn: ({ signal }) => getAppearances(signal),
+    queryFn: ({ signal }) => getAppearances(signal, current),
+    // Option order is part of the author’s declaration, even if every key and label is unchanged.
+    structuralSharing: false,
     retry: false,
     staleTime: 0,
   });
@@ -60,28 +87,113 @@ export function AdminAppearancePanel({ pending, submit }: Props) {
   const ready = query.isSuccess && query.fetchStatus === 'idle'
     && !client.getQueryState(appearancesKey)?.isInvalidated && !data?.saved;
   const disabled = pending || !ready;
+  const acceptsZip = data?.zipStorage === 'ready';
   const issue = query.isPaused
     ? t(data?.saved ? 'appearance.savedOffline' : 'appearance.offline')
     : data?.saved ? t('appearance.savedError')
-      : query.error instanceof ApiError ? query.error.message : t('appearance.readError');
+      : query.error instanceof ApiError ? query.error.message
+        : query.error instanceof InvalidAppearanceData ? t('appearance.invalidList')
+        : t(query.error?.name === 'TimeoutError' ? 'appearance.readTimeout' : 'appearance.readError');
+
+  const valid = !!confirmation && !!data && !disabled && canWrite(data, confirmation);
+  useEffect(() => {
+    if (confirmation && !valid) setConfirmation(null);
+  }, [confirmation, valid]);
+  const enabling = confirmation?.kind === 'activate' ? confirmation.target : null;
+  const site = data?.themes.find((theme) => theme.id === data.active);
+  const differs = site && !sameAppearance(currentAppearance(), {
+    id: site.id, revision: site.revision ?? null, extension: site.extension,
+  });
+  const canExit = temporary && !!site && !disabled && !review.update && !busyElsewhere;
+  const validExit = canExit && site.expected === returnTo?.expected && site.id === returnTo.id;
+  useEffect(() => {
+    if (returnTo && !validExit) setReturnTo(null);
+  }, [returnTo, validExit]);
+
+  function exitTemporary() {
+    if (!canExit || !current()) return;
+    if (site.extension !== 'none' && !validExit) setReturnTo(site);
+    else reloadDocument('exit-default');
+  }
+  const deleting = confirmation?.kind === 'delete' ? confirmation.target : null;
+  const damaged = deleting?.kind === 'damaged';
+
+  useEffect(() => {
+    if (editor && !pending && ready && data && !canWrite(data, editor.action)) {
+      setEditor(null);
+      toast.error(t('appearance.settingsChanged'));
+    }
+  }, [editor, pending, ready, data, t]);
+
+  function configure(target: AppearanceCard) {
+    if (!current() || disabled || !data) return;
+    const settings = formSettings(target, target.settings);
+    setEditor({ action: { kind: 'settings', target, active: data.active === target.id, settings } });
+  }
+
+  function saveSettings() {
+    if (!editor || pending || !current()) return;
+    if (!ready || !data || !canWrite(data, editor.action)) {
+      setEditor(null);
+      toast.error(t('appearance.settingsChanged'));
+      return;
+    }
+    const { target } = editor.action;
+    const settings = formSettings(target, editor.action.settings);
+    if (hasBackground(target) && !validBackground(settings.background_url)) {
+      setEditor({ ...editor, invalid: true });
+      return;
+    }
+    submit({ ...editor.action, settings }, () => setEditor(null));
+  }
+
+  function change(key: string, value: string | boolean) {
+    if (!editor || pending) return;
+    const { action } = editor;
+    const { settings } = action;
+    const next = key === 'theme_color' || key === 'background_url'
+      ? { ...settings, [key]: value }
+      : { ...settings, custom: { ...settings.custom, [key]: value } };
+    setEditor({ action: { ...action, settings: next }, invalid: key !== 'background_url' && editor.invalid });
+  }
+
+  function choose(upload: ThemeUpload) {
+    if (disabled || !data) return;
+    const { file } = upload;
+    const action = { kind: 'upload', ...upload } as const;
+    if (!canWrite(data, action)) {
+      if (upload.review) {
+        toast.error(t('themePage.stale'));
+        void query.refetch();
+      } else {
+        toast.error(t(acceptsZip ? 'appearance.format' : 'appearance.jsonOnly'));
+      }
+    } else if (file.size > (isZip(file) ? 4194304 : 16384)) {
+      toast.error(t(isZip(file) ? 'appearance.zipLimit' : 'appearance.jsonLimit'));
+    } else {
+      submit(action);
+    }
+  }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">{t('appearance.subtitle')}</p>
-        <input ref={fileInput} type="file" accept=".json" className="hidden" disabled={disabled}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) submit({ kind: 'upload', file });
-            event.target.value = '';
-          }} />
-        <Button disabled={disabled} onClick={() => fileInput.current?.click()}>
-          {pending ? <Loader2 className="animate-spin" /> : <Upload />}
-          {t('appearance.upload')}
-        </Button>
-      </div>
+      <ThemeToolbar
+        subtitle={t('appearance.subtitle')}
+        onRefresh={blocked ? undefined : () => void query.refetch()}
+        refreshDisabled={pending || query.isFetching}
+        accept={acceptsZip ? '.json,.zip' : '.json'}
+        onUpload={choose}
+        review={review}
+        reviewFields={(update) => currentReviewFields(client, update, t)}
+        listBlocked={blocked}
+        uploadDisabled={disabled}
+        uploading={!!uploading}
+      >
+        <RecoveryLink />
+      </ThemeToolbar>
+      {uploading && <p role="status" className="break-all text-sm">{t('appearance.uploading', { file: uploading })}</p>}
       {blocked ? (
-        <Card>
+        <Card data-xb-protected="true">
           <CardContent className="flex flex-wrap items-center justify-between gap-3 p-5">
             <p role="alert" className="text-sm text-destructive">{issue}</p>
             <Button variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
@@ -90,78 +202,113 @@ export function AdminAppearancePanel({ pending, submit }: Props) {
           </CardContent>
         </Card>
       ) : !ready || !data ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3" aria-busy="true">
-          <Skeleton className="h-64" /><Skeleton className="h-64" />
-        </div>
+        <ThemeGrid />
       ) : (
         <>
-          {data.invalid.length > 0 && (
-            <p role="alert" className="break-words text-sm text-destructive">
-              {t('appearance.invalid', { ids: data.invalid.join(', ') })}
+          {temporary && site && (
+            <Button variant="outline" disabled={!canExit} onClick={exitTemporary}>{t('appearance.exitTemporary')}</Button>
+          )}
+          {!temporary && differs && (
+            <div role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              {t('appearance.different')}
+              <Button size="sm" variant="outline" disabled={disabled} onClick={manualReload}>{t('appearance.reload')}</Button>
+            </div>
+          )}
+          {!acceptsZip && (
+            <p role="status" className="rounded-md border bg-muted p-3 text-sm">
+              {t('appearance.' + data.zipStorage)}
             </p>
           )}
           {data.active === null && <p role="alert" className="text-sm text-destructive">{t('appearance.missing')}</p>}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {data.invalid.map((id) => {
+            const item = data.invalidPackages.find((entry) => entry.id === id);
+            const action = item && { kind: 'delete', target: item } as const;
+            return (
+              <div key={id} role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 p-3">
+                <p className="break-all text-sm text-destructive">{t('appearance.invalid', { ids: id })}</p>
+                {action && canWrite(data, action) && (
+                  <Button danger size="sm" variant="outline" disabled={disabled} className="text-destructive"
+                    onClick={() => setConfirmation(action)}><Trash2 />{t('appearance.deleteDamaged')}</Button>
+                )}
+              </div>
+            );
+          })}
+          <ThemeGrid>
             {data.themes.map((theme) => {
-              const builtIn = theme.id === 'default';
+              const builtIn = theme.kind === 'builtin';
               const active = theme.id === data.active;
-              const meta = [theme.id, theme.version && 'v' + theme.version, theme.author].filter(Boolean).join(' · ');
+              const meta = builtIn ? 'v' + theme.version
+                : [theme.version && 'v' + theme.version, theme.kind.toUpperCase(), theme.id, theme.author].filter(Boolean).join(' · ');
+              const remove = { kind: 'delete', target: theme } as const;
               return (
-                <Card key={theme.id} className={cn('flex flex-col', active && 'border-ring')}>
-                  <CardHeader className="gap-1">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <CardTitle className="min-w-0 break-words text-base">
-                        {builtIn ? t('appearance.default') : theme.name}
-                      </CardTitle>
-                      {active && <Badge variant="success" className="gap-1"><Check size={14} />{t('themePage.active')}</Badge>}
-                    </div>
-                    <p className="break-words text-xs text-muted-foreground">{builtIn ? t('themePage.system') : meta}</p>
-                    {(builtIn || theme.description) && (
-                      <CardDescription className="break-words">{builtIn ? t('appearance.builtIn') : theme.description}</CardDescription>
-                    )}
-                  </CardHeader>
-                  <CardContent className="mt-auto space-y-3">
-                    <Colors mode="light" colors={theme.light} />
-                    <Colors mode="dark" colors={theme.dark} />
-                  </CardContent>
-                  <div className="flex min-h-16 flex-wrap items-center gap-2 border-t px-6 py-3">
-                    {active ? (
-                      <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                        <Palette size={15} />{t('appearance.inUse')}
-                      </span>
-                    ) : (
-                      <>
-                        <Button size="sm" disabled={disabled} variant={builtIn ? 'outline' : 'default'}
-                          onClick={() => submit({ kind: 'activate', id: theme.id })}>
-                          {builtIn && <RotateCcw />}{t(builtIn ? 'appearance.restore' : 'themePage.activate')}
-                        </Button>
-                        {!builtIn && (
-                          <Button variant="ghost" size="sm" disabled={disabled} className="ml-auto text-destructive"
-                            onClick={() => setDeleting(theme)}>
-                            <Trash2 />{t('common.delete')}
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </Card>
+                <ThemeCard
+                  key={theme.id}
+                  name={theme.name || (builtIn ? 'Xboard' : theme.id)}
+                  meta={meta}
+                  description={builtIn ? t('appearance.builtIn') : theme.description}
+                  builtIn={builtIn}
+                  active={active}
+                  activeLabel={temporary && !builtIn ? t('appearance.inUse') : undefined}
+                  disabled={disabled}
+                  extension={theme.extension}
+                  onActivate={() => {
+                    const activate = { kind: 'activate', target: theme } as const;
+                    if (theme.extension === 'none') submit(activate);
+                    else setConfirmation(activate);
+                  }}
+                  onDelete={canWrite(data, remove) ? () => setConfirmation(remove) : undefined}
+                >
+                  <Button variant="outline" size="sm" disabled={disabled} onClick={() => configure(theme)}>
+                    <Settings />{t('themePage.configure')}
+                  </Button>
+                </ThemeCard>
               );
             })}
-          </div>
+          </ThemeGrid>
         </>
       )}
+      {editor && (
+        <ThemeSettingsDialog
+          name={editor.action.target.name || editor.action.target.id}
+          description={t(hasBackground(editor.action.target) ? 'appearance.configDesc' : 'appearance.customDesc')}
+          fields={appearanceFields(editor.action.target, t)}
+          values={{ ...editor.action.settings.custom, theme_color: editor.action.settings.theme_color,
+            background_url: editor.action.settings.background_url }}
+          saving={pending || !ready}
+          error={editor.invalid ? { field: 'background_url', message: t('appearance.invalidUrl') } : undefined}
+          onChange={change}
+          onToggle={change}
+          onSave={saveSettings}
+          onClose={() => setEditor(null)}
+        />
+      )}
+      {validExit && (
+        <ConfirmDialog
+          open
+          title={t('appearance.exitTemporary')}
+          description={t('appearance.returnTo', { name: site.name, version: site.version })}
+          warning={extensionWarning(t, undefined, site.extension, 'return')}
+          confirmLabel={t('appearance.exitConfirm')}
+          destructive={false}
+          onOpenChange={(open) => !open && setReturnTo(null)}
+          onConfirm={exitTemporary}
+        />
+      )}
       <ConfirmDialog
-        open={!!deleting && ready && !!data && data.themes.includes(deleting) && deleting.id !== data.active}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title={t('themePage.deleteTitle')}
-        description={t('themePage.deleteDesc', { name: deleting?.name ?? '' })}
+        open={valid}
+        onOpenChange={(open) => !open && setConfirmation(null)}
+        title={enabling ? t('appearance.trustTitle', { name: enabling.name, version: enabling.version })
+          : t(damaged ? 'appearance.deleteDamaged' : 'themePage.deleteTitle')}
+        description={enabling ? t('appearance.type.' + enabling.extension)
+          : t(damaged ? 'appearance.damagedConfirm' : 'appearance.deleteConfirm', { id: deleting?.id })}
+        warning={enabling ? extensionWarning(t, site?.extension, enabling.extension, true) : undefined}
+        destructive={!enabling}
+        confirmLabel={enabling ? t('appearance.trustActivate') : undefined}
         loading={disabled}
         onConfirm={() => {
-          if (deleting) submit({ kind: 'delete', id: deleting.id });
-          setDeleting(null);
+          if (valid && confirmation) submit(confirmation);
         }}
       />
     </div>
   );
 }
-*/

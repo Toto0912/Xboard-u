@@ -33,13 +33,18 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean;
+  danger?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
+  ({ className, variant, size, asChild = false, danger = false, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button';
     return (
       <Comp
+        data-xb="button"
+        data-xb-size={asChild ? undefined : size ?? 'default'}
+        data-variant={variant ?? 'default'}
+        data-xb-danger={danger || variant === 'destructive' || undefined}
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         {...props}

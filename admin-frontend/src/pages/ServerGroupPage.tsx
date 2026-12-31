@@ -159,7 +159,7 @@ export default function ServerGroupPage() {
             ))}
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <table data-xb="table" className="w-full text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">
@@ -237,7 +237,7 @@ export default function ServerGroupPage() {
                         >
                           <Pencil className="h-4 w-4" />
                         </Button>
-                        <Button
+                        <Button danger
                           variant="ghost"
                           size="sm"
                           className="text-destructive hover:text-destructive"

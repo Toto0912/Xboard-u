@@ -13,18 +13,23 @@ function fullKey(key: string): string {
 
 export function getStoredToken(): string | null {
   const key = fullKey(ACCESS_TOKEN_KEY);
-  const raw = localStorage.getItem(key);
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(key);
+  } catch {
+    return null;
+  }
   if (!raw) return null;
 
   try {
     const parsed = JSON.parse(raw) as StoredRecord<string>;
     if (parsed.expire !== null && parsed.expire !== undefined && parsed.expire <= Date.now()) {
-      localStorage.removeItem(key);
+      removeStoredToken();
       return null;
     }
     return typeof parsed.value === 'string' && parsed.value ? parsed.value : null;
   } catch {
-    localStorage.removeItem(key);
+    removeStoredToken();
     return null;
   }
 }
@@ -44,5 +49,9 @@ export function setStoredToken(token: string, ttlSeconds: number | null = null):
 }
 
 export function removeStoredToken(): void {
-  localStorage.removeItem(fullKey(ACCESS_TOKEN_KEY));
+  try {
+    localStorage.removeItem(fullKey(ACCESS_TOKEN_KEY));
+  } catch {
+    // Storage may have been disabled after sign-in. Still clear the in-memory session.
+  }
 }

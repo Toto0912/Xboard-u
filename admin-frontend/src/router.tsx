@@ -1,5 +1,7 @@
-import { lazy, Suspense, type ReactNode } from 'react';
-import { createHashRouter } from 'react-router-dom';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
+import { createHashRouter, useLocation, useOutletContext } from 'react-router-dom';
+import { usePluginNavigation } from '@/plugins/PluginNavigation';
+import { leaveAdmin } from '@/lib/appearanceRuntime';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { AuthGuard } from '@/components/layout/AuthGuard';
 import { FLAT_NAV_ITEMS } from '@/config/navigation';
@@ -38,6 +40,23 @@ function withSuspense(node: ReactNode) {
   return <Suspense fallback={<LazyFallback />}>{node}</Suspense>;
 }
 
+function PageReady() {
+  const { pathname } = useLocation();
+  const ready = useOutletContext<(path: string, valid: boolean) => void>();
+  const { current, loading, failed } = usePluginNavigation();
+  const plugin = pathname.startsWith('/plugins/');
+  const valid = !plugin || (!failed && !current.error && !!(current.page || current.menu));
+
+  useEffect(() => {
+    if (!plugin || !loading) ready(pathname, valid);
+  }, [pathname, ready, plugin, loading, valid]);
+  return null;
+}
+
+function protectedPage(node: ReactNode) {
+  return withSuspense(<>{node}<PageReady /></>);
+}
+
 const pages = {
   '/': <DashboardPage />,
   '/config/system': <SystemConfigPage />,
@@ -66,14 +85,18 @@ const protectedChildren = FLAT_NAV_ITEMS.map((item) => {
   if (item.href === '/') {
     return {
       index: true,
-      element: withSuspense(page),
+      element: protectedPage(page),
     };
   }
   return {
     path: item.href.replace(/^\//, ''),
-    element: withSuspense(page),
+    element: protectedPage(page),
   };
 });
+
+function watchPath(visit: (path: string) => void): () => void {
+  return router.subscribe(({ location }) => visit(location.pathname));
+}
 
 export const router = createHashRouter([
   {
@@ -93,15 +116,16 @@ export const router = createHashRouter([
     element: withSuspense(<ErrorPage code="503" />),
   },
   {
+    id: 'admin',
     path: '/',
     element: (
       <AuthGuard>
-        <AdminLayout />
+        <AdminLayout watchPath={watchPath} />
       </AuthGuard>
     ),
     children: [
       ...protectedChildren,
-      { path: 'plugins/:pluginCode/*', caseSensitive: true, element: withSuspense(<PluginPage />) },
+      { path: 'plugins/:pluginCode/*', caseSensitive: true, element: protectedPage(<PluginPage />) },
     ],
   },
   {
@@ -109,3 +133,8 @@ export const router = createHashRouter([
     element: withSuspense(<ErrorPage code="404" />),
   },
 ]);
+
+// A public hash can be reached directly or via history, independently of a logout.
+router.subscribe(({ matches }) => {
+  if (!matches.some(({ route }) => route.id === 'admin')) leaveAdmin();
+});

@@ -214,7 +214,7 @@ export default function TrafficResetLogsPage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[780px] text-sm">
+          <table data-xb="table" className="w-full min-w-[780px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">{t('trafficReset.logId')}</th>

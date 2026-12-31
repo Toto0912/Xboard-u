@@ -366,7 +366,7 @@ export default function OrderManagePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[1020px] text-sm">
+          <table data-xb="table" className="w-full min-w-[1020px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">{t('order.tradeNo')}</th>
@@ -423,7 +423,7 @@ export default function OrderManagePage() {
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="sticky right-0 w-20 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
+                <th data-xb-sticky="true" className="sticky right-0 w-20 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
                   {t('common.actions')}
                 </th>
               </tr>
@@ -495,7 +495,7 @@ export default function OrderManagePage() {
                     <td className="px-3 py-3 text-xs text-muted-foreground">
                       {formatTimestamp(order.created_at)}
                     </td>
-                    <td className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
+                    <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm">
@@ -509,13 +509,13 @@ export default function OrderManagePage() {
                           </DropdownMenuItem>
                           {order.status === 0 && (
                             <>
-                              <DropdownMenuItem
+                              <DropdownMenuItem data-xb-danger="true"
                                 onClick={() => setConfirmPaidTradeNo(order.trade_no)}
                               >
                                 <CheckCircle2 className="mr-2 h-4 w-4 text-emerald-500" />
                                 {t('order.markPaid')}
                               </DropdownMenuItem>
-                              <DropdownMenuItem
+                              <DropdownMenuItem data-xb-danger="true"
                                 className="text-destructive focus:text-destructive"
                                 onClick={() => setConfirmCancelTradeNo(order.trade_no)}
                               >

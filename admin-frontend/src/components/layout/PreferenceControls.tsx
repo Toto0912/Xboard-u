@@ -1,3 +1,4 @@
+import type { MotionControls } from '@/hooks/useAdminMotion';
 import { useTranslation } from 'react-i18next';
 import { Check, Languages, Monitor, Moon, Sun } from 'lucide-react';
 import { changeAppLanguage, SUPPORTED_LANGUAGES, type SupportedLanguage } from '@/i18n';
@@ -6,6 +7,8 @@ import { Button, type ButtonProps } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
+  DropdownMenuSeparator,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -13,7 +16,9 @@ import {
 /** Shared language and theme preference dropdown triggers for header and auth pages. */
 export function PreferenceControls({
   buttonVariant = 'ghost',
+  motion,
 }: {
+  motion?: MotionControls;
   buttonVariant?: ButtonProps['variant'];
 }) {
   const { t, i18n } = useTranslation();
@@ -81,6 +86,34 @@ export function PreferenceControls({
               </DropdownMenuItem>
             );
           })}
+          {motion && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuCheckboxItem
+                checked={motion.enabled}
+                disabled={motion.disabled}
+                onSelect={(event) => event.preventDefault()}
+                onCheckedChange={motion.setEnabled}
+                aria-describedby="theme-motion-hint"
+              >
+                {t('theme.motion')}
+              </DropdownMenuCheckboxItem>
+              <div id="theme-motion-hint" className="max-w-[min(16rem,80vw)] px-2.5 py-1 text-xs text-muted-foreground">
+                {t('theme.scope')}
+                <div aria-live="polite">{motion.reason && t(`theme.${motion.reason}`)}</div>
+              </div>
+              {motion.retry && (
+                <DropdownMenuItem
+                  onSelect={(event) => {
+                    event.preventDefault();
+                    motion.retry?.();
+                  }}
+                >
+                  {t('theme.retry')}
+                </DropdownMenuItem>
+              )}
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

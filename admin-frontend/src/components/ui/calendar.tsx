@@ -154,6 +154,7 @@ export function PickerSelect({
       {open && (
         <div
           ref={listRef}
+          data-xb="select-panel"
           role="listbox"
           aria-label={ariaLabel}
           onWheel={(e) => e.stopPropagation()}

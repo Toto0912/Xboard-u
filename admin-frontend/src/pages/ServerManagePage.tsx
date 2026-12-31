@@ -565,7 +565,7 @@ export default function ServerManagePage() {
               <Server className="mr-2 h-4 w-4" />
               {t('serverNode.batchBindMachine')}
             </DropdownMenuItem>
-            <DropdownMenuItem
+            <DropdownMenuItem data-xb-danger="true"
               disabled={selectedIds.length === 0}
               onClick={() => setBatchResetOpen(true)}
             >
@@ -573,7 +573,7 @@ export default function ServerManagePage() {
               {t('serverNode.resetTraffic')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
+            <DropdownMenuItem data-xb-danger="true"
               disabled={selectedIds.length === 0}
               className="text-destructive focus:text-destructive"
               onClick={() => setBatchDeleteOpen(true)}
@@ -625,7 +625,7 @@ export default function ServerManagePage() {
             ))}
           </div>
         ) : dragSort.isSortMode ? (
-          <table className="w-full text-sm">
+          <table data-xb="table" data-xb-sorting="" className="w-full text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="w-10 px-2 py-3" />
@@ -698,7 +698,7 @@ export default function ServerManagePage() {
             </tbody>
           </table>
         ) : (
-          <table className="w-full min-w-[1040px] text-sm">
+          <table data-xb="table" className="w-full min-w-[1040px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="w-10 px-3 py-3">
@@ -750,7 +750,7 @@ export default function ServerManagePage() {
                 <th className="px-3 py-3 font-medium">{t('serverNode.rate')}</th>
                 <th className="px-3 py-3 font-medium">{t('serverNode.groups')}</th>
                 <th className="px-3 py-3 font-medium">{t('serverNode.traffic')}</th>
-                <th className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
+                <th data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
                   {t('common.actions')}
                 </th>
               </tr>
@@ -775,7 +775,7 @@ export default function ServerManagePage() {
                     : node.server_port;
 
                   return (
-                    <tr key={node.id} className="hover:bg-muted/30">
+                    <tr data-xb-protected={selectedIds.includes(node.id) || undefined} key={node.id} className="hover:bg-muted/30">
                       <td className="px-3 py-3">
                         <Checkbox
                           checked={selectedIds.includes(node.id)}
@@ -899,7 +899,7 @@ export default function ServerManagePage() {
                           </div>
                         )}
                       </td>
-                      <td className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
+                      <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="sm">
@@ -919,12 +919,12 @@ export default function ServerManagePage() {
                               <Copy className="mr-2 h-4 w-4" />
                               {t('serverNode.copy')}
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setResetTrafficNode(node)}>
+                            <DropdownMenuItem data-xb-danger="true" onClick={() => setResetTrafficNode(node)}>
                               <RotateCcw className="mr-2 h-4 w-4" />
                               {t('serverNode.resetTraffic')}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem
+                            <DropdownMenuItem data-xb-danger="true"
                               className="text-destructive focus:text-destructive"
                               onClick={() => setDeletingNode(node)}
                             >

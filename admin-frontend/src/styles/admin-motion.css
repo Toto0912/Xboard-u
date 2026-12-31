@@ -1,0 +1,67 @@
+/* A themed resize is driven by the measured start and end boxes in the layout.
+   Do not combine it with the old all-property sidebar transition. */
+:root[data-xb-fx~="sidebar"] [data-xb="sidebar"][data-xb-expanded] { transition: none; }
+
+@keyframes xb-menu-open {
+  from { height: var(--xb-menu-from, 0); }
+  to { height: var(--radix-collapsible-content-height); }
+}
+@keyframes xb-menu-close {
+  from { height: var(--xb-menu-from, var(--radix-collapsible-content-height)); }
+  to { height: 0; }
+}
+@keyframes xb-press { from { scale: 1; } }
+@keyframes xb-lift { from { translate: 0 0; } }
+@keyframes xb-highlight { from { opacity: 0; } }
+
+@media screen and (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root[data-xb-fx~="menu"] [data-xb-slide] {
+    overflow: hidden;
+    &[data-state="open"] { animation: xb-menu-open 160ms ease-out; }
+    &[data-state="closed"] { animation: xb-menu-close 120ms ease-in forwards; }
+  }
+
+  @supports (scale: 0.98) {
+    :root[data-xb-fx~="button"] button[data-xb="button"][data-xb-size]:not([data-xb-size="icon"]) {
+      &:is([data-variant="default"], [data-variant="outline"]):active:not(:focus-visible, :disabled, :has(.animate-spin)) {
+        &:not([data-xb-danger], [data-xb-protected], [data-xb-no-motion], [data-disabled],
+          [aria-disabled="true"], [aria-busy="true"], [aria-invalid="true"],
+          :is([data-xb-danger], [data-xb-protected], [data-xb-no-motion], [data-disabled],
+            [aria-disabled="true"], [aria-busy="true"], [aria-invalid="true"]) *) {
+          scale: 0.98;
+          animation: xb-press 80ms ease-out;
+        }
+      }
+    }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :root[data-xb-fx~="card-hover"] [data-xb-metric]:hover:not(:focus-within, [data-xb-rising],
+      [data-xb-protected], [data-xb-protected] *, [aria-busy="true"], [aria-busy="true"] *) {
+      translate: 0 -2px;
+      animation: xb-lift 120ms ease-out;
+    }
+
+    /* Only the first ordinary cell paints a line. Sticky cells keep their own
+       background, inset dividers and z-index, even during horizontal scroll. */
+    :root[data-xb-fx~="table-row"] table[data-xb="table"]:not([data-xb-sorting], [aria-busy="true"])
+      > tbody > tr:hover:not(:focus-within, [draggable="true"], [data-xb-protected], [data-xb-protected] *,
+        [data-xb-no-motion] *, [aria-busy="true"], [aria-busy="true"] *, [aria-selected="true"],
+        :has(> td[colspan], > td[rowspan], .animate-pulse, .animate-spin))
+      > td:first-child:not([data-xb-sticky], [data-xb-protected], [data-xb-danger], .sticky) {
+      position: relative;
+
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 20% auto 20% 1px;
+        width: 2px;
+        border-radius: 2px;
+        pointer-events: none;
+        background: currentColor;
+        opacity: 0.45;
+        animation: xb-highlight 100ms ease-out;
+      }
+    }
+  }
+}

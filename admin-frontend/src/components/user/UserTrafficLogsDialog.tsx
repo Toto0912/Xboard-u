@@ -172,7 +172,7 @@ export function UserTrafficLogsDialog({
               <span>{t('userManage.trafficLogs.empty')}</span>
             </div>
           ) : (
-            <table className="w-full min-w-[440px] text-sm">
+            <table data-xb="table" className="w-full min-w-[440px] text-sm">
               <thead className="sticky top-0 border-b bg-muted/60 text-left text-xs text-muted-foreground backdrop-blur-sm">
                 <tr>
                   <th className="whitespace-nowrap px-4 py-2.5 font-medium">

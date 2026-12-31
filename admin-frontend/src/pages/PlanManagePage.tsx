@@ -356,7 +356,7 @@ export default function PlanManagePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[920px] text-sm">
+          <table data-xb="table" data-xb-sorting={dragSort.isSortMode || undefined} className="w-full min-w-[920px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 {dragSort.isSortMode && <th className="w-10 px-2 py-3" />}
@@ -403,7 +403,7 @@ export default function PlanManagePage() {
                 <th className="px-3 py-3 font-medium">{t('plan.group')}</th>
                 <th className="px-3 py-3 font-medium">{t('plan.prices')}</th>
                 {!dragSort.isSortMode && (
-                  <th className="sticky right-0 w-28 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
+                  <th data-xb-sticky="true" className="sticky right-0 w-28 border-l bg-card/95 px-4 py-3 text-right font-medium backdrop-blur-sm">
                     {t('common.actions')}
                   </th>
                 )}
@@ -504,7 +504,7 @@ export default function PlanManagePage() {
                         </div>
                       </td>
                       {!dragSort.isSortMode && (
-                        <td className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
+                        <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-4 py-3 text-right backdrop-blur-sm">
                           <div className="inline-flex items-center gap-1">
                             <Button
                               variant="ghost"
@@ -514,7 +514,7 @@ export default function PlanManagePage() {
                             >
                               <Pencil className="h-4 w-4" />
                             </Button>
-                            <Button
+                            <Button danger
                               variant="ghost"
                               size="sm"
                               className="text-destructive hover:text-destructive"

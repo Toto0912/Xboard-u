@@ -20,8 +20,7 @@ use App\Http\Controllers\V2\Admin\KnowledgeController;
 use App\Http\Controllers\V2\Admin\PaymentController;
 use App\Http\Controllers\V2\Admin\SystemController;
 use App\Http\Controllers\V2\Admin\ThemeController;
-// JSON admin appearance is paused.
-// use App\Http\Controllers\V2\Admin\AdminAppearanceController;
+use App\Http\Controllers\V2\Admin\AdminAppearanceController;
 use App\Http\Controllers\V2\Admin\TrafficResetController;
 use Illuminate\Contracts\Routing\Registrar;
 
@@ -265,11 +264,11 @@ class AdminRoute
                 $router->post('/delete', [ThemeController::class, 'delete']);
                 $router->post('/saveThemeConfig', [ThemeController::class, 'saveThemeConfig']);
                 $router->post('/getThemeConfig', [ThemeController::class, 'getThemeConfig']);
-                // JSON admin appearance is paused.
-                // $router->get('/appearance', [AdminAppearanceController::class, 'index']);
-                // $router->post('/appearance/upload', [AdminAppearanceController::class, 'upload']);
-                // $router->post('/appearance/activate', [AdminAppearanceController::class, 'activate']);
-                // $router->post('/appearance/delete', [AdminAppearanceController::class, 'delete']);
+                $router->get('/appearance', [AdminAppearanceController::class, 'index']);
+                $router->post('/appearance/upload', [AdminAppearanceController::class, 'upload']);
+                $router->post('/appearance/activate', [AdminAppearanceController::class, 'activate']);
+                $router->post('/appearance/settings', [AdminAppearanceController::class, 'settings']);
+                $router->post('/appearance/delete', [AdminAppearanceController::class, 'delete']);
             });
 
             // Plugin

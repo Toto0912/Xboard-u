@@ -457,7 +457,7 @@ export default function DashboardPage() {
 
       {/* Primary KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
+        <Card data-xb-metric="">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               {t('dashboard.monthIncome')}
@@ -483,7 +483,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-xb-metric="">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               {t('dashboard.todayIncome')}
@@ -510,7 +510,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-xb-metric="">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               {t('dashboard.monthNewUsers')}
@@ -537,7 +537,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card data-xb-metric="">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               {t('dashboard.onlineStatus')}
@@ -817,7 +817,7 @@ export default function DashboardPage() {
 
           {workload.length > 0 && (
             <div className="overflow-x-auto rounded-lg border">
-              <table className="w-full text-left text-xs">
+              <table data-xb="table" className="w-full text-left text-xs">
                 <thead className="border-b bg-muted/40 text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">{t('dashboard.queueName')}</th>

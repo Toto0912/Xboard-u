@@ -284,7 +284,7 @@ export default function PaymentConfigPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
+              <table data-xb="table" data-xb-sorting={dragSort.isSortMode || undefined} className="w-full text-left text-sm">
                 <thead className="border-b bg-muted/40 text-xs text-muted-foreground">
                   <tr>
                     {dragSort.isSortMode && <th className="w-10 px-2 py-3" />}
@@ -361,7 +361,7 @@ export default function PaymentConfigPage() {
                                 <Pencil className="h-3.5 w-3.5" />
                                 {t('common.edit')}
                               </Button>
-                              <Button
+                              <Button danger
                                 variant="ghost"
                                 size="sm"
                                 className="text-destructive hover:text-destructive"

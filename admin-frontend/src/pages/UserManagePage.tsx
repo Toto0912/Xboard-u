@@ -25,6 +25,7 @@ import {
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError } from '@/lib/api';
 import { copyText } from '@/lib/clipboard';
 import { assignOrder } from '@/api/order';
 import { fetchPlans } from '@/api/plan';
@@ -422,6 +423,11 @@ export default function UserManagePage() {
                     scope: currentScope,
                     ...(currentScope === 'selected' ? { user_ids: selectedIds } : {}),
                     ...(currentScope === 'filtered' ? { filter: activeFilters } : {}),
+                  }).catch((error: unknown) => {
+                    // HTTP errors were already reported by the download helper.
+                    if (!(error instanceof ApiError) && !(error instanceof DOMException && error.name === 'AbortError')) {
+                      toast.error(t('http.unknownError'));
+                    }
                   })
                 }
               >
@@ -431,7 +437,7 @@ export default function UserManagePage() {
                 })}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem
+              <DropdownMenuItem data-xb-danger="true"
                 className="text-destructive focus:text-destructive"
                 onClick={() => openBulk('ban')}
               >
@@ -465,7 +471,7 @@ export default function UserManagePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full min-w-[1220px] text-sm">
+          <table data-xb="table" className="w-full min-w-[1220px] text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="w-10 px-3 py-3">
@@ -567,7 +573,7 @@ export default function UserManagePage() {
                     <ArrowUpDown className="h-3 w-3" />
                   </button>
                 </th>
-                <th className="sticky right-0 w-20 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
+                <th data-xb-sticky="true" className="sticky right-0 w-20 border-l bg-card/95 px-3 py-3 text-right font-medium backdrop-blur-sm">
                   {t('common.actions')}
                 </th>
               </tr>
@@ -588,7 +594,7 @@ export default function UserManagePage() {
                   const expiry = u.expired_at ? new Date(u.expired_at * 1000) : null;
 
                   return (
-                    <tr key={u.id} className="hover:bg-muted/30">
+                    <tr data-xb-protected={selectedIds.includes(u.id) || undefined} key={u.id} className="hover:bg-muted/30">
                       <td className="px-3 py-3">
                         <Checkbox
                           checked={selectedIds.includes(u.id)}
@@ -663,7 +669,7 @@ export default function UserManagePage() {
                       <td className="px-3 py-3 text-xs text-muted-foreground">
                         {formatTimestamp(u.created_at)}
                       </td>
-                      <td className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
+                      <td data-xb-sticky="true" className="sticky right-0 border-l bg-card/95 px-3 py-3 text-right backdrop-blur-sm">
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="sm">
@@ -685,7 +691,7 @@ export default function UserManagePage() {
                               <Copy className="mr-2 h-4 w-4" />
                               {t('userManage.copySubUrl')}
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setResetSecretTarget(u)}>
+                            <DropdownMenuItem data-xb-danger="true" onClick={() => setResetSecretTarget(u)}>
                               <KeyRound className="mr-2 h-4 w-4" />
                               {t('userManage.resetSecret')}
                             </DropdownMenuItem>
@@ -709,7 +715,7 @@ export default function UserManagePage() {
                               <Activity className="mr-2 h-4 w-4" />
                               {t('userManage.userTrafficLogs')}
                             </DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => {
+                            <DropdownMenuItem data-xb-danger="true" onClick={() => {
                               setResetOperationId(globalThis.crypto?.randomUUID?.());
                               setResetTrafficTarget(u);
                             }}>
@@ -717,7 +723,7 @@ export default function UserManagePage() {
                               {t('serverNode.resetTraffic')}
                             </DropdownMenuItem>
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem
+                            <DropdownMenuItem data-xb-danger="true"
                               className="text-destructive focus:text-destructive"
                               onClick={() => setDeletingTarget(u)}
                             >

@@ -48,5 +48,5 @@ export const useUiStore = create<UiState>((set) => ({
       return { sidebarCollapsed: next };
     }),
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
-  setSearchOpen: (open) => set({ searchOpen: open }),
+  setSearchOpen: (open) => set(open ? { searchOpen: true, mobileSidebarOpen: false } : { searchOpen: false }),
 }));

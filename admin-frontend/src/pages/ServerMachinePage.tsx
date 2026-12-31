@@ -461,7 +461,7 @@ export default function ServerMachinePage() {
             ))}
           </div>
         ) : (
-          <table className="w-full text-sm">
+          <table data-xb="table" className="w-full text-sm">
             <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
               <tr>
                 <th className="px-4 py-3 font-medium">
@@ -635,7 +635,7 @@ export default function ServerMachinePage() {
                           >
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button
+                          <Button danger
                             variant="ghost"
                             size="sm"
                             className="text-destructive hover:text-destructive"
@@ -878,7 +878,7 @@ export default function ServerMachinePage() {
             </div>
           ) : (
             <div className="max-h-72 overflow-y-auto rounded-lg border">
-              <table className="w-full text-sm">
+              <table data-xb="table" className="w-full text-sm">
                 <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2">ID</th>

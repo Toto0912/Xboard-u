@@ -1,3 +1,5 @@
+import { isNavigating } from '@/lib/appearanceRuntime';
+import { AppearanceBackground } from '@/components/theme/AppearanceBackground';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
@@ -68,14 +70,14 @@ export default function SignInPage() {
   const redirectTarget = /^\/(?!\/)/.test(target) && !/[\\\u0000-\u0020]/.test(target) && !target.startsWith('/sign-in') ? target : '/';
 
   useEffect(() => {
-    if (token) {
+    if (token && !isNavigating()) {
       void navigate(redirectTarget, { replace: true });
     }
   }, [token, navigate, redirectTarget]);
 
   useEffect(() => {
     const verify = searchParams.get('verify');
-    if (!verify || token) return;
+    if (!verify || token || isNavigating()) return;
 
     void (async () => {
       setSubmitting(true);
@@ -121,7 +123,8 @@ export default function SignInPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-muted/30 px-4 pt-16 pb-12 sm:py-12">
+    <div data-xb="login" className="relative isolate flex min-h-screen flex-col items-center justify-center bg-muted/30 px-4 pt-16 pb-12 sm:py-12">
+      <AppearanceBackground />
       <div className="absolute right-4 top-4 flex items-center gap-2 sm:right-6 sm:top-6">
         <PreferenceControls buttonVariant="outline" />
       </div>
@@ -137,7 +140,7 @@ export default function SignInPage() {
         <span className="text-xl font-semibold tracking-tight">{title}</span>
       </div>
 
-      <Card className="w-full max-w-md">
+      <Card data-xb="login-card" className="w-full max-w-md">
         <CardHeader className="space-y-1">
           <CardTitle className="text-xl">{t('auth.signIn.title')}</CardTitle>
           <CardDescription>{t('auth.signIn.description')}</CardDescription>
@@ -148,6 +151,7 @@ export default function SignInPage() {
               <Label htmlFor="email">{t('auth.signIn.email')}</Label>
               <Input
                 id="email"
+                aria-invalid={!!errors.email}
                 type="email"
                 autoComplete="email"
                 placeholder={t('auth.signIn.emailPlaceholder')}
@@ -172,6 +176,7 @@ export default function SignInPage() {
               <div className="relative">
                 <Input
                   id="password"
+                  aria-invalid={!!errors.password}
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   placeholder={t('auth.signIn.passwordPlaceholder')}

@@ -212,7 +212,7 @@ export default function PluginManagementPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredPlugins.map((plugin) => (
-            <Card key={plugin.code} className="flex flex-col justify-between">
+            <Card data-xb-protected={plugin.upgrade_pending || undefined} key={plugin.code} className="flex flex-col justify-between">
               <CardHeader className="space-y-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
@@ -306,7 +306,7 @@ export default function PluginManagementPage() {
                         </Button>
                       )}
                       {!plugin.is_enabled && !plugin.upgrade_pending && (
-                        <Button
+                        <Button danger
                           variant="ghost"
                           size="sm"
                           disabled={actionMutation.isPending || plugin.refreshing}
@@ -332,7 +332,7 @@ export default function PluginManagementPage() {
                     </Button>
                   )}
                   {plugin.can_be_deleted && !plugin.is_installed && (
-                    <Button
+                    <Button danger
                       variant="ghost"
                       size="icon"
                       className="h-8 w-8 text-destructive hover:text-destructive"

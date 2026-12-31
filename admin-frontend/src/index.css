@@ -1,8 +1,11 @@
 @import "tailwindcss";
+@import "./styles/admin-motion.css";
 
 @custom-variant dark (&:is(.dark *));
 
-:root {
+/* Recovery controls inherit the built-in palette, even when a site theme overrides :root. */
+:root,
+[data-xb-recovery] {
   --background: #f8f5ef;
   --foreground: #211d18;
   --card: #fffdf9;
@@ -40,7 +43,8 @@
   --xb-scrollbar: #c4b8a5;
 }
 
-.dark {
+.dark,
+.dark [data-xb-recovery] {
   --background: #090f1d;
   --foreground: #d8e4f5;
   --card: #0e1628;
@@ -74,6 +78,30 @@
   --xb-border-accent: #344d6c;
   --xb-accent: #9cbce9;
   --xb-scrollbar: #3a4c67;
+}
+
+/* Explicit presets override the package palette. Recovery controls keep local built-in variables. */
+:root[data-xb-color="green"] { --xb-light-primary: #117554; --xb-dark-primary: #69dfb0; }
+:root[data-xb-color="blue"] { --xb-light-primary: #1c60b3; --xb-dark-primary: #7cc7ff; }
+:root[data-xb-color="purple"] { --xb-light-primary: #7042bf; --xb-dark-primary: #c6a9ff; }
+:root[data-xb-color="orange"] { --xb-light-primary: #b34c12; --xb-dark-primary: #ffb378; }
+:root[data-xb-color="darkblue"] { --xb-light-primary: #233e77; --xb-dark-primary: #98b2ff; }
+:root[data-xb-color]:not(.dark) {
+  --primary: var(--xb-light-primary);
+  --primary-foreground: #fff;
+  --ring: var(--primary);
+  --xb-accent: var(--primary);
+}
+:root[data-xb-color].dark {
+  --primary: var(--xb-dark-primary);
+  --primary-foreground: #0f192b;
+  --ring: var(--primary);
+  --xb-accent: var(--primary);
+}
+
+[data-xb-recovery] button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
 
 @theme inline {
@@ -113,6 +141,17 @@
     scrollbar-width: thin;
     scrollbar-color: var(--xb-scrollbar) transparent;
   }
+  /* An unstyled field has its own input background, even inside a custom dark dialog. */
+  :is([data-xb="input"], [data-xb="textarea"], [data-xb="select"]) {
+    color: var(--foreground);
+  }
+  /* Guard against an inherited theme color. Explicit destructive and focus utilities still win. */
+  [data-xb="button"][data-xb-danger="true"] {
+    color: var(--foreground);
+  }
+  [data-xb="dropdown"] [data-xb-danger="true"] {
+    color: var(--popover-foreground);
+  }
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--admin-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif);
@@ -126,4 +165,36 @@
 }
 [data-sonner-toast] button {
   pointer-events: auto;
+}
+
+/* A translucent drawer should reveal the wallpaper, not the text and controls behind it. */
+@media (width < 64rem) {
+  [data-xb="shell"] {
+    --xb-drawer-width: min(16rem, 100vw);
+  }
+  .mobile-sidebar-drawer > [data-xb="sidebar"] {
+    width: var(--xb-drawer-width);
+  }
+  .mobile-sidebar-drawer ~ .admin-workspace {
+    clip-path: inset(0 0 0 var(--xb-drawer-width));
+  }
+}
+
+/* Flex stretch accounts for both margins. Collapsed icons and the mobile drawer keep their own widths. */
+@media (min-width: 64rem) {
+  [data-xb="sidebar"][data-xb-expanded="true"] {
+    width: var(--xb-sidebar-width, 15rem);
+    margin: var(--xb-sidebar-margin, 0);
+  }
+}
+
+/* Existing ZIP transitions can be more specific than a component's utility classes. */
+:root:not([data-xb-motion="on"]) :is([data-xb="button"], [data-xb="menu-item"], [data-xb="menu-group"], [data-xb="sidebar"]) {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active), print {
+  :is([data-xb="button"], [data-xb="menu-item"], [data-xb="menu-group"], [data-xb="sidebar"]) {
+    transition: none !important;
+  }
 }

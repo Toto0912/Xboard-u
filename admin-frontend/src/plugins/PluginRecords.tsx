@@ -145,9 +145,9 @@ export function PluginRecords({ code, page, url }: Props) {
         </Button>
       )}
       {query.isLoading ? <Skeleton className="h-64 w-full" /> : query.data && (
-        <Card className="overflow-hidden">
+        <Card data-xb-protected={query.isError || query.isPaused || undefined} className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm max-md:block" aria-label={page.title} aria-busy={query.isFetching}>
+            <table data-xb="table" className="w-full text-left text-sm max-md:block" aria-label={page.title} aria-busy={query.isFetching}>
               <thead className={cn('border-b bg-muted/40 text-muted-foreground max-md:block',
                 !page.columns.some((column) => column.sortable) && 'max-md:hidden')}>
                 <tr className="max-md:flex max-md:flex-wrap">
@@ -168,7 +168,7 @@ export function PluginRecords({ code, page, url }: Props) {
                       </th>
                     );
                   })}
-                  {showActions && <th className="sticky right-0 bg-card px-4 py-3 text-right font-medium max-md:hidden">{t('common.actions')}</th>}
+                  {showActions && <th data-xb-sticky="md" className="sticky right-0 bg-card px-4 py-3 text-right font-medium max-md:hidden">{t('common.actions')}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y max-md:block">
@@ -187,7 +187,7 @@ export function PluginRecords({ code, page, url }: Props) {
                       </td>
                     ))}
                     {showActions && (
-                      <td className="bg-card/95 px-3 py-1.5 text-right backdrop-blur-sm max-md:block md:sticky md:right-0 md:border-l">
+                      <td data-xb-sticky="md" className="bg-card/95 px-3 py-1.5 text-right backdrop-blur-sm max-md:block md:sticky md:right-0 md:border-l">
                         <div className="flex justify-end gap-1">
                           {page.edit && (
                             <Button size="icon" variant="ghost" aria-label={t('common.edit')}
@@ -198,7 +198,7 @@ export function PluginRecords({ code, page, url }: Props) {
                             </Button>
                           )}
                           {page.remove && (
-                            <Button size="icon" variant="ghost" aria-label={t('common.delete')}
+                            <Button danger size="icon" variant="ghost" aria-label={t('common.delete')}
                               title={t(busy(row) ? 'plugin.recordBusy' : permissions[index].remove ? 'common.delete' : 'plugin.invalidRow')}
                               disabled={!ready || busy(row) || !permissions[index].remove}
                               onClick={() => open({ kind: 'delete', row })}>
