@@ -1,4 +1,5 @@
 import { adminApiRequest, type RequestOptions } from '@/lib/api';
+import { positiveId, type BindingGuard, type MigrationProgress } from '@/lib/nodeBinding';
 
 export type ServerProtocolType =
   | 'vless'
@@ -49,6 +50,7 @@ export interface CdnSettings {
 
 export interface ServerNodeItem {
   id: number;
+  edit_revision: string;
   code: string | null;
   type: ServerProtocolType;
   name: string;
@@ -91,15 +93,8 @@ export function normalizeNumericIds(ids: unknown): number[] {
   const seen = new Set<number>();
   const result: number[] = [];
   for (const raw of ids) {
-    let num: number;
-    if (typeof raw === 'number') {
-      num = raw;
-    } else if (typeof raw === 'string' && /^\s*\d+\s*$/.test(raw)) {
-      num = Number(raw.trim());
-    } else {
-      continue;
-    }
-    if (Number.isSafeInteger(num) && num > 0 && !seen.has(num)) {
+    const num = positiveId(raw);
+    if (num !== null && !seen.has(num)) {
       seen.add(num);
       result.push(num);
     }
@@ -116,6 +111,23 @@ export async function getServerNodes(options?: Pick<RequestOptions, 'signal' | '
   }));
 }
 
+export async function requestMigration(
+  guard: BindingGuard,
+  target: number | null,
+  id: string | undefined,
+  signal: AbortSignal,
+): Promise<MigrationProgress> {
+  const options = { signal, silentError: true };
+  const response = id
+    ? await adminApiRequest<MigrationProgress>('/server/manage/migrationStatus', {
+        ...options, params: { request_id: id }, cache: 'no-store',
+      })
+    : await adminApiRequest<MigrationProgress>('/server/manage/prepareMigration', {
+        ...options, method: 'POST', body: { ...guard, machine_id: target },
+      });
+  return response.data;
+}
+
 export async function saveServerNode(payload: Record<string, unknown>): Promise<boolean> {
   const res = await adminApiRequest<boolean>('/server/manage/save', {
     method: 'POST',
@@ -124,7 +136,7 @@ export async function saveServerNode(payload: Record<string, unknown>): Promise<
   return Boolean(res.data);
 }
 
-export async function updateServerNode(payload: {
+export async function updateServerNode(payload: Partial<BindingGuard> & {
   id: number;
   show?: number;
   enabled?: boolean;
@@ -171,7 +183,7 @@ export async function batchDeleteServerNodes(ids: number[]): Promise<boolean> {
   return Boolean(res.data);
 }
 
-export async function batchUpdateServerNodes(payload: {
+export async function batchUpdateServerNodes(payload: Partial<BindingGuard> & {
   ids: number[];
   show?: number;
   enabled?: boolean;

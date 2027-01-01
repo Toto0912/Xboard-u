@@ -559,6 +559,9 @@ export function ProtocolFields({
           <div>
             <Label className="text-xs font-medium">uTLS</Label>
             <p className="mt-0.5 text-[11px] text-muted-foreground">{t('serverNode.utlsHint')}</p>
+            {side !== 'client' && tlsMode === 2 && (protocol === 'vless' || protocol === 'trojan') && (
+              <p className="mt-1 text-xs text-muted-foreground">{t('serverNode.realityUtlsHint')}</p>
+            )}
           </div>
           <Switch
             checked={enabled}

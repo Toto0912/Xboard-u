@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -14,12 +14,16 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
+import {
+  bindingOnlyEdit, bindingSnapshot, blocksBinding, changesBinding, positiveId, type BindingGuard,
+} from '@/lib/nodeBinding';
 import type { ServerGroupItem } from '@/api/serverGroup';
 import type { ServerMachineItem } from '@/api/serverMachine';
 import { nodeEditChange, refreshNodeLists } from '@/lib/serverQueries';
 import {
   normalizeNumericIds,
   saveServerNode,
+  updateServerNode,
   type CdnSettings,
   type CertConfig,
   type RateTimeRange,
@@ -30,6 +34,7 @@ import type { ServerRouteItem } from '@/api/serverRoute';
 import { AdvancedSettingsDialog } from '@/components/server/AdvancedSettingsDialog';
 import { ProtocolFields } from '@/components/server/ProtocolFields';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { BindingDialog } from '@/components/server/BindingDialog';
 import { TimePicker } from '@/components/shared/DateTimePicker';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -66,6 +71,45 @@ function bytesToGbInput(bytes: number | null | undefined): string {
   return gb >= 0.01 ? String(Number(gb.toFixed(2))) : String(Number(gb.toFixed(6)));
 }
 
+// One set of defaults drives both the editor and its original snapshot.
+// Keep machine_id separate so a move alone never serializes the rest of the form.
+function editorFields(node: ServerNodeItem | null) {
+  const protocolSettings = node ? node.protocol_settings ?? {} : defaultProtocolSettings('vless');
+  const minHop = protocolSettings.hop_interval;
+  const maxHop = protocolSettings.hop_interval_max;
+  return {
+    protocol: node?.type ?? 'vless',
+    name: node?.name ?? '',
+    rate: String(node?.rate ?? '1'),
+    host: node?.host ?? '',
+    port: node ? String(node.port ?? '') : '443',
+    serverPort: node ? String(node.server_port ?? '') : '443',
+    protocolSettings,
+    hopIntervalRaw: minHop != null && minHop !== ''
+      ? Number(maxHop) > Number(minHop) ? `${minHop}-${maxHop}` : String(minHop)
+      : '',
+    cdnSettings: node?.cdn_settings ?? { enabled: false },
+    certConfig: node?.cert_config ?? {},
+    customOutbounds: node?.custom_outbounds ?? [],
+    customRoutes: node?.custom_routes ?? [],
+    rateTimeEnable: Boolean(node?.rate_time_enable),
+    rateTimeRanges: node?.rate_time_ranges ?? [],
+    transferEnableGb: bytesToGbInput(node?.transfer_enable),
+    transferDirty: false,
+    code: node?.code ?? '',
+    groupIds: normalizeNumericIds(node?.group_ids),
+    tags: node?.tags ?? [],
+    enabled: node?.enabled === undefined || Boolean(node.enabled),
+    parentId: node?.parent_id ?? null,
+    routeIds: normalizeNumericIds(node?.route_ids),
+    show: !node || Boolean(node.show),
+  };
+}
+
+type NodeWrite =
+  | { bindingOnly: true; payload: { id: number; machine_id: number | null } }
+  | { bindingOnly: false; payload: Record<string, unknown> };
+
 interface NodeEditorDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -91,6 +135,14 @@ export function NodeEditorDialog({
   const queryClient = useQueryClient();
 
   const [protocol, setProtocol] = useState<ServerProtocolType>('vless');
+  const saving = useRef(false);
+  const [pendingBinding, setPendingBinding] = useState<{
+    nodeId: number;
+    source: number;
+    target: number | null;
+    write: NodeWrite;
+    guard: BindingGuard;
+  } | null>(null);
   const [pendingProtocol, setPendingProtocol] = useState<ServerProtocolType | null>(null);
   const [name, setName] = useState('');
   const [rate, setRate] = useState('1');
@@ -124,87 +176,39 @@ export function NodeEditorDialog({
   const [routeIds, setRouteIds] = useState<number[]>([]);
   const [show, setShow] = useState(true);
 
+  const initial = useMemo(() => editorFields(editing), [editing]);
   useEffect(() => {
+    setPendingProtocol(null);
     if (!open) return;
-    if (editing) {
-      setProtocol(editing.type);
-      setName(editing.name ?? '');
-      setRate(String(editing.rate ?? '1'));
-      setHost(editing.host ?? '');
-      setPort(String(editing.port ?? ''));
-      setServerPort(String(editing.server_port ?? ''));
-      const ps = JSON.parse(JSON.stringify(editing.protocol_settings ?? {})) as Record<
-        string,
-        unknown
-      >;
-      setProtocolSettings(ps);
-      const minHop = ps.hop_interval;
-      const maxHop = ps.hop_interval_max;
-      setHopIntervalRaw(
-        minHop != null && minHop !== ''
-          ? Number(maxHop) > Number(minHop)
-            ? `${minHop}-${maxHop}`
-            : String(minHop)
-          : '',
-      );
-      setCdnSettings(
-        JSON.parse(JSON.stringify(editing.cdn_settings ?? { enabled: false })) as CdnSettings,
-      );
-      setCertConfig(JSON.parse(JSON.stringify(editing.cert_config ?? {})) as CertConfig);
-      setCustomOutbounds(
-        JSON.parse(JSON.stringify(editing.custom_outbounds ?? [])) as Array<
-          Record<string, unknown>
-        >,
-      );
-      setCustomRoutes(
-        JSON.parse(JSON.stringify(editing.custom_routes ?? [])) as Array<
-          Record<string, unknown>
-        >,
-      );
-      setRateTimeEnable(Boolean(editing.rate_time_enable));
-      setRateTimeRanges(editing.rate_time_ranges ?? []);
-      setTransferEnableGb(bytesToGbInput(editing.transfer_enable));
-      setTransferDirty(false);
-      setCode(editing.code ?? '');
-      setGroupIds(normalizeNumericIds(editing.group_ids));
-      setTags(editing.tags ?? []);
-      setMachineId(editing.machine_id ?? null);
-      setEnabled(editing.enabled !== undefined ? Boolean(editing.enabled) : true);
-      setParentId(editing.parent_id ?? null);
-      setRouteIds(normalizeNumericIds(editing.route_ids));
-      setShow(Boolean(editing.show));
-      setAdvancedOpen(openAdvancedOnStart);
-    } else {
-      setProtocol('vless');
-      setName('');
-      setRate('1');
-      setHost('');
-      setPort('443');
-      setServerPort('443');
-      setHopIntervalRaw('');
-      setProtocolSettings(defaultProtocolSettings('vless'));
-      setCdnSettings({ enabled: false });
-      setCertConfig({});
-      setCustomOutbounds([]);
-      setCustomRoutes([]);
-      setRateTimeEnable(false);
-      setRateTimeRanges([]);
-      setTransferEnableGb('');
-      setTransferDirty(false);
-      setCode('');
-      setGroupIds([]);
-      setTags([]);
-      setMachineId(null);
-      setEnabled(true);
-      setParentId(null);
-      setRouteIds([]);
-      setShow(true);
-      setAdvancedOpen(false);
-    }
+    const draft = JSON.parse(JSON.stringify(initial)) as typeof initial;
+    setProtocol(draft.protocol);
+    setName(draft.name);
+    setRate(draft.rate);
+    setHost(draft.host);
+    setPort(draft.port);
+    setServerPort(draft.serverPort);
+    setProtocolSettings(draft.protocolSettings);
+    setHopIntervalRaw(draft.hopIntervalRaw);
+    setCdnSettings(draft.cdnSettings);
+    setCertConfig(draft.certConfig);
+    setCustomOutbounds(draft.customOutbounds);
+    setCustomRoutes(draft.customRoutes);
+    setRateTimeEnable(draft.rateTimeEnable);
+    setRateTimeRanges(draft.rateTimeRanges);
+    setTransferEnableGb(draft.transferEnableGb);
+    setTransferDirty(false);
+    setCode(draft.code);
+    setGroupIds(draft.groupIds);
+    setTags(draft.tags);
+    setMachineId(positiveId(editing?.machine_id));
+    setEnabled(draft.enabled);
+    setParentId(draft.parentId);
+    setRouteIds(draft.routeIds);
+    setShow(draft.show);
+    setAdvancedOpen(!!editing && openAdvancedOnStart);
     setTagInput('');
     setDraftInvalid(false);
-    setPendingProtocol(null);
-  }, [open, editing, openAdvancedOnStart]);
+  }, [open, initial, editing, openAdvancedOnStart]);
 
   const parentCandidates = useMemo(
     () =>
@@ -214,17 +218,47 @@ export function NodeEditorDialog({
     [allNodes, protocol, editing?.id],
   );
 
+  const source = positiveId(editing?.machine_id);
+  const current = editing && allNodes.find((node) => node.id === editing.id);
+  const staleBinding = Boolean(editing && (
+    !current || source !== positiveId(current.machine_id) || current.enabled !== editing.enabled
+  ));
+  const incoming = editing ? [{ id: editing.id, machine_id: source, enabled: initial.enabled || enabled }] : [];
+  const blocked = blocksBinding(machines.find((m) => m.id === machineId), incoming);
+  const staleConfirmation = pendingBinding && (
+    pendingBinding.nodeId !== editing?.id || pendingBinding.source !== source || staleBinding
+  );
+  const machineLabel = (machine: ServerMachineItem) =>
+    `#${machine.id} ${machine.name}${machine.is_active === false ? ' · ' + t('serverNode.inactiveMachine') : ''}`;
+  const machineName = (id: number) => {
+    const machine = machines.find((m) => m.id === id);
+    return machine ? machineLabel(machine) : `#${id}`;
+  };
+
+  useEffect(() => {
+    if (!open || staleConfirmation) {
+      setPendingBinding(null);
+      if (open && staleConfirmation) toast.error(t('serverNode.bindingChanged'));
+    }
+  }, [open, staleConfirmation, t]);
+
   const saveMutation = useMutation({
-    mutationFn: saveServerNode,
-    onSuccess: (_, saved) => {
+    mutationFn: ({ write, guard }: { write: NodeWrite; guard?: BindingGuard }) =>
+      write.bindingOnly
+        ? updateServerNode({ ...write.payload, ...guard })
+        : saveServerNode({ ...write.payload, ...guard }),
+    networkMode: 'always',
+    retry: false,
+    onSettled: () => { saving.current = false; },
+    onSuccess: (_, { write }) => {
       toast.success(t('common.saveSuccess'));
-      void refreshNodeLists(queryClient, nodeEditChange(editing, saved));
+      void refreshNodeLists(queryClient, nodeEditChange(editing, write.payload));
       void queryClient.invalidateQueries({ queryKey: ['server-groups'] });
       onOpenChange(false);
     },
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: ['server-nodes'] });
+        void refreshNodeLists(queryClient, 'bindings');
         onOpenChange(false);
       }
     },
@@ -253,8 +287,20 @@ export function NodeEditorDialog({
   const isHy2V2 = protocol === 'hysteria' && Number(protocolSettings.version ?? 2) === 2;
   const hy2PortHopEnabled = isHy2V2 && isMultiPortRange(port);
 
+  const submit = (write: NodeWrite, guard?: BindingGuard) => {
+    if (saving.current || saveMutation.isPending) return;
+    saving.current = true;
+    setPendingBinding(null);
+    saveMutation.mutate({ write, guard });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (pendingProtocol || pendingBinding || saving.current || saveMutation.isPending) return;
+    if (blocked) {
+      toast.error(t('serverNode.inactiveDestination'));
+      return;
+    }
     if (draftInvalid) {
       toast.error(t('serverNode.fixDraftErrorsFirst'));
       return;
@@ -349,7 +395,28 @@ export function NodeEditorDialog({
       payload.cdn_settings = { enabled: false };
     }
 
-    saveMutation.mutate(payload);
+    if (staleBinding) {
+      toast.error(t('serverNode.bindingChanged'));
+      return;
+    }
+    if (!editing) {
+      submit({ bindingOnly: false, payload });
+      return;
+    }
+    const bindingOnly = bindingOnlyEdit(source, machineId, initial, {
+      protocol, name, rate, host, port, serverPort, protocolSettings, hopIntervalRaw,
+      cdnSettings, certConfig, customOutbounds, customRoutes, rateTimeEnable, rateTimeRanges,
+      transferEnableGb, transferDirty, code, groupIds, tags, enabled, parentId, routeIds, show,
+    });
+    const guard = bindingSnapshot([editing], bindingOnly ? undefined : editing.edit_revision);
+    const write: NodeWrite = bindingOnly
+      ? { bindingOnly, payload: { id: editing.id, machine_id: machineId } }
+      : { bindingOnly, payload };
+    if (source !== null && changesBinding(source, machineId)) {
+      setPendingBinding({ nodeId: editing.id, source, target: machineId, write, guard });
+      return;
+    }
+    submit(write, guard);
   };
 
   const addTag = () => {
@@ -782,8 +849,8 @@ export function NodeEditorDialog({
                         <SelectContent>
                           <SelectItem value="none">{t('serverNode.standalone')}</SelectItem>
                           {machines.map((m) => (
-                            <SelectItem key={m.id} value={String(m.id)}>
-                              #{m.id} {m.name}
+                            <SelectItem key={m.id} value={String(m.id)} disabled={blocksBinding(m, incoming)}>
+                              {machineLabel(m)}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -934,6 +1001,23 @@ export function NodeEditorDialog({
           }
         }}
       />
+
+      {pendingBinding && open && !staleConfirmation && (
+        <BindingDialog
+          guard={pendingBinding.guard}
+          disabled={blocked}
+          target={pendingBinding.target}
+          onCancel={() => setPendingBinding(null)}
+          title={t(pendingBinding.target ? 'serverNode.migrateTitle' : 'serverNode.unbindTitle')}
+          description={t(pendingBinding.target ? 'serverNode.migrateDesc' : 'serverNode.unbindDesc', {
+            node: name.trim(),
+            source: machineName(pendingBinding.source),
+            target: pendingBinding.target ? machineName(pendingBinding.target) : '',
+          })}
+          confirmLabel={t(pendingBinding.target ? 'serverNode.confirmMigration' : 'serverNode.confirmUnbind')}
+          onSubmit={(guard) => submit(pendingBinding.write, guard)}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(pendingProtocol)}

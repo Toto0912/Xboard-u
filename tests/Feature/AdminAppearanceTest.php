@@ -10,6 +10,8 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class AdminAppearanceTest extends TestCase
@@ -653,8 +655,33 @@ class AdminAppearanceTest extends TestCase
         $this->selectTheme('aurora')->assertOk();
     }
 
-    public function test_bundled_aurora_example_is_installable_and_matches_its_sources(): void
+    private function buildAurora(bool $fixtures = false): string
     {
+        $directory = $this->appearanceTemp . ($fixtures ? '/fixtures' : '/release');
+        (new Process([
+            PHP_OS_FAMILY === 'Windows' ? 'python' : 'python3', '-B',
+            base_path('docs/admin-appearances/build.py'),
+            $fixtures ? '--test-fixtures' : '--output', $directory,
+        ]))->mustRun();
+
+        return $directory;
+    }
+
+    public function test_aurora_release_contains_only_the_current_reproducible_package(): void
+    {
+        $name = 'aurora-1.4.0.zip';
+        $published = base_path('docs/admin-appearances/packages');
+        $digest = hash_file('sha256', "$published/$name");
+        foreach ([$published, $this->buildAurora()] as $directory) {
+            $this->assertEqualsCanonicalizing(['SHA256SUMS', $name], array_diff(scandir($directory), ['.', '..']));
+            $this->assertSame(["$digest  $name"], file("$directory/SHA256SUMS", FILE_IGNORE_NEW_LINES));
+            $this->assertSame($digest, hash_file('sha256', "$directory/$name"));
+        }
+    }
+
+    public function test_aurora_static_upgrade_fixtures_match_their_sources_and_original_packages(): void
+    {
+        $fixtures = $this->buildAurora(fixtures: true);
         $base = base_path('docs/admin-appearances');
         $config = json_decode(file_get_contents($base . '/Aurora/config.json'), true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame(AdminAppearanceService::COLORS, array_keys($config['light']));
@@ -671,26 +698,24 @@ class AdminAppearanceTest extends TestCase
         $this->assertSame('aurora', $config['id']);
         $this->assertArrayNotHasKey('configs', $config);
         $this->assertArrayNotHasKey('effects', $config);
-        $sums = [];
-        foreach (file("$base/packages/SHA256SUMS", FILE_IGNORE_NEW_LINES) as $line) {
-            $this->assertSame(1, preg_match('/^([0-9a-f]{64})  ([a-z0-9_.-]+\.zip)$/', $line, $match));
-            $this->assertArrayNotHasKey($match[2], $sums);
-            $sums[$match[2]] = $match[1];
-        }
-        $this->assertSame(['aurora-1.0.0.zip', 'aurora-1.2.0.zip', 'aurora-1.3.0.zip', 'aurora-1.4.0.zip'], array_keys($sums));
-        $this->assertSame(array_map('basename', glob("$base/packages/*.zip")), array_keys($sums));
-        $this->assertSame('cfa26c4be7e12c7c1ee5a67b8a61e5e71ddae814044c8caa0b05dfa504a04884', $sums['aurora-1.0.0.zip']);
-        $this->assertSame('f6c929b1fb01614456da1c8b28d5c810ab4babd9504e1903bdddb2857de6ada4', $sums['aurora-1.2.0.zip']);
-        $this->assertSame('6dff559b710b772eb8cc19bc6afe9a7d90e7b56e99d5c4ace5ba28045ca443fe', $sums['aurora-1.3.0.zip']);
+        $sums = [
+            'aurora-1.0.0.zip' => 'cfa26c4be7e12c7c1ee5a67b8a61e5e71ddae814044c8caa0b05dfa504a04884',
+            'aurora-1.2.0.zip' => 'f6c929b1fb01614456da1c8b28d5c810ab4babd9504e1903bdddb2857de6ada4',
+            'aurora-1.3.0.zip' => '6dff559b710b772eb8cc19bc6afe9a7d90e7b56e99d5c4ace5ba28045ca443fe',
+        ];
+        $this->assertSame(array_keys($sums), array_map('basename', glob("$fixtures/*.zip")));
+        $manifest = [];
         foreach ($sums as $name => $digest) {
-            $this->assertSame($digest, hash_file('sha256', "$base/packages/$name"));
+            $this->assertSame($digest, hash_file('sha256', "$fixtures/$name"));
+            $manifest[] = "$digest  $name";
         }
+        $this->assertSame($manifest, file("$fixtures/SHA256SUMS", FILE_IGNORE_NEW_LINES));
 
         $this->login();
         foreach ([$config, array_replace($config, $overlay)] as $index => $metadata) {
             $id = $metadata['id'];
             $name = "$id-{$metadata['version']}.zip";
-            $file = "$base/packages/$name";
+            $file = "$fixtures/$name";
             $this->assertArrayHasKey($name, $sums);
             $zip = new \ZipArchive();
             $this->assertTrue($zip->open($file));
@@ -744,17 +769,18 @@ class AdminAppearanceTest extends TestCase
         }
     }
 
-    public function test_bundled_aurora_motion_upgrade_keeps_settings_and_serves_only_the_packaged_modules(): void
+    public function test_aurora_motion_upgrade_keeps_settings_and_serves_only_the_packaged_modules(): void
     {
         $base = base_path('docs/admin-appearances');
+        $fixtures = $this->buildAurora(fixtures: true);
         $motion = json_decode(file_get_contents("$base/aurora-motion/config.json"), true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame('1.3.0', $motion['version']);
         $modules = ['theme.js', 'lib/drops.js', 'lib/flight.js', 'lib/rain.js'];
         $name = "aurora-{$motion['version']}.zip";
         $static = new \ZipArchive();
         $animated = new \ZipArchive();
-        $this->assertTrue($static->open("$base/packages/aurora-1.2.0.zip"));
-        $this->assertTrue($animated->open("$base/packages/$name"));
+        $this->assertTrue($static->open("$fixtures/aurora-1.2.0.zip"));
+        $this->assertTrue($animated->open("$fixtures/$name"));
         $this->assertSame($static->numFiles + count($modules), $animated->numFiles);
         for ($i = 0; $i < $static->numFiles; ++$i) {
             $path = $static->getNameIndex($i);
@@ -770,7 +796,7 @@ class AdminAppearanceTest extends TestCase
         $animated->close();
 
         $this->login();
-        $this->uploadFile('aurora.zip', file_get_contents("$base/packages/aurora-1.2.0.zip"))->assertOk();
+        $this->uploadFile('aurora.zip', file_get_contents("$fixtures/aurora-1.2.0.zip"))->assertOk();
         $this->selectTheme('aurora')->assertOk();
         $settings = $this->getJson($this->api)->assertOk()->json('data.themes.1.settings');
         $settings['theme_color'] = 'green';
@@ -778,7 +804,7 @@ class AdminAppearanceTest extends TestCase
         $settings['custom']['glass_blur'] = 'none';
         $this->postJson($this->api . '/settings', $this->target('aurora') + ['settings' => $settings])->assertOk();
 
-        $package = file_get_contents("$base/packages/$name");
+        $package = file_get_contents("$fixtures/$name");
         $review = $this->uploadFile($name, $package)->assertOk()
             ->assertJsonPath('data.from_extension', 'none')->assertJsonPath('data.to_extension', 'js')
             ->assertJsonPath('data.reset_fields', [])->json('data');
@@ -799,11 +825,39 @@ class AdminAppearanceTest extends TestCase
         }
     }
 
+    #[TestWith(['1.0.0'])]
+    #[TestWith(['1.2.0'])]
+    public function test_static_aurora_can_upgrade_directly_to_the_published_package(string $version): void
+    {
+        $this->login();
+        $fixtures = $this->buildAurora(fixtures: true);
+        $this->uploadFile('old.zip', file_get_contents("$fixtures/aurora-$version.zip"))->assertOk();
+        $this->selectTheme('aurora')->assertOk();
+        $settings = $this->getJson($this->api)->assertOk()->json('data.themes.1.settings');
+        $settings['theme_color'] = 'green';
+        if (isset($settings['custom']['glass_alpha'])) {
+            $settings['custom']['glass_alpha'] = '0.25';
+        }
+        $this->postJson("$this->api/settings", $this->target('aurora') + ['settings' => $settings])->assertOk();
+
+        $package = file_get_contents(base_path('docs/admin-appearances/packages/aurora-1.4.0.zip'));
+        $review = $this->uploadFile('new.zip', $package)->assertOk()->assertJsonPath('data.reset_fields', [])
+            ->assertJsonPath('data.from_extension', 'none')->assertJsonPath('data.to_extension', 'js')->json('data');
+        $confirm = ['confirmation' => $review['confirmation']];
+        $this->uploadFile('new.zip', $package, $confirm)->assertStatus(409);
+        $this->uploadFile('new.zip', $package, $confirm + ['accept_extension' => '1'])->assertOk()
+            ->assertJsonPath('data.active', 'aurora')->assertJsonPath('data.version', '1.4.0');
+        $this->getJson($this->api)->assertOk()->assertJsonPath('data.themes.1.settings.theme_color', 'green')
+            ->assertJsonPath('data.themes.1.settings.custom.glass_alpha', $version === '1.2.0' ? '0.25' : '0.88')
+            ->assertJsonPath('data.themes.1.settings.custom.rain_enabled', true);
+    }
+
     public function test_aurora_130_upgrades_in_place_to_five_independent_script_controls(): void
     {
         $this->login();
         $base = base_path('docs/admin-appearances');
-        $this->uploadFile('old.zip', file_get_contents("$base/packages/aurora-1.3.0.zip"))->assertOk();
+        $fixtures = $this->buildAurora(fixtures: true);
+        $this->uploadFile('old.zip', file_get_contents("$fixtures/aurora-1.3.0.zip"))->assertOk();
         $trust = ['accept_extension' => '1'];
         $this->postJson("$this->api/activate", $this->target('aurora') + $trust)->assertOk();
         $old = $this->getJson($this->api)->json('data.themes.1');

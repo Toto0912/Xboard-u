@@ -46,6 +46,7 @@ import {
 import { fetchServerRoutes } from '@/api/serverRoute';
 import { NodeEditorDialog } from '@/components/server/NodeEditorDialog';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { BindingDialog } from '@/components/server/BindingDialog';
 import { DataTablePagination } from '@/components/shared/DataTablePagination';
 import { useDragSort } from '@/hooks/useDragSort';
 import { Badge } from '@/components/ui/badge';
@@ -78,6 +79,7 @@ import { Switch } from '@/components/ui/switch';
 import { formatBytes, getTrafficUsageTone } from '@/lib/format';
 import { PROTOCOL_LIST, PROTOCOL_MAP } from '@/lib/serverPresets';
 import { ApiError } from '@/lib/api';
+import { bindingChangeCount, bindingSnapshot, blocksBinding, positiveId } from '@/lib/nodeBinding';
 import { cn } from '@/lib/utils';
 
 type SortKey = 'default' | 'id' | 'online';
@@ -287,6 +289,14 @@ export default function ServerManagePage() {
 
   const batchUpdateMutation = useMutation({
     mutationFn: batchUpdateServerNodes,
+    networkMode: 'always',
+    retry: false,
+    onError: (error, payload) => {
+      if (error instanceof ApiError && error.status === 409 && 'machine_id' in payload) {
+        setBatchMachineOpen(false);
+        void refreshNodeLists(queryClient, 'bindings');
+      }
+    },
     onSuccess: (_, payload) => {
       toast.success(t('common.operationSuccess'));
       setSelectedIds([]);
@@ -297,7 +307,12 @@ export default function ServerManagePage() {
       if ('machine_id' in payload) bindingInFlight.current = false;
     },
   });
-  const bindDisabled = !selectedIds.length || loading || batchUpdateMutation.isPending;
+  const batchTarget = positiveId(batchMachineId);
+  const targetMachine = batchTarget ? machines.get(batchTarget) : null;
+  const selectedNodes = batchMachineOpen ? pagedNodes.filter((node) => selectedIds.includes(node.id)) : [];
+  const affected = batchMachineOpen ? bindingChangeCount(pagedNodes, selectedIds, batchTarget) : 0;
+  const bindDisabled = !selectedIds.length || loading || batchUpdateMutation.isPending ||
+    (batchMachineId !== 'none' && !targetMachine) || blocksBinding(targetMachine, selectedNodes);
 
   const resetGroupSelection = () => {
     setGroupBatch(null);
@@ -475,7 +490,7 @@ export default function ServerManagePage() {
             <SelectItem value="outdated">{t('nodeVersion.outdated')}</SelectItem>
             {(machinesQuery.data ?? []).map((m) => (
               <SelectItem key={m.id} value={String(m.id)}>
-                {m.name}
+                {m.name}{m.is_active === false && ' · ' + t('serverNode.inactiveMachine')}
               </SelectItem>
             ))}
           </SelectContent>
@@ -1011,49 +1026,47 @@ export default function ServerManagePage() {
       </Dialog>
 
       {/* Batch Bind Machine Dialog */}
-      <Dialog open={batchMachineOpen} onOpenChange={setBatchMachineOpen}>
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{t('serverNode.batchBindMachine')}</DialogTitle>
-            <DialogDescription>
-              {t('serverNode.selectedCount', { count: selectedIds.length })}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <Select value={batchMachineId} onValueChange={setBatchMachineId} disabled={batchUpdateMutation.isPending}>
+      {batchMachineOpen && (
+        <BindingDialog
+          guard={bindingSnapshot(selectedNodes)}
+          target={batchTarget}
+          title={t('serverNode.batchBindMachine')}
+          description={affected > 0 ? t('serverNode.batchBindingChange', {
+            total: selectedIds.length,
+            affected,
+            target: batchTarget
+              ? `#${batchTarget} ${targetMachine?.name ?? ''}`.trim()
+              : t('serverNode.unboundMachine'),
+          }) : t('serverNode.selectedCount', { count: selectedIds.length })}
+          confirmLabel={affected > 0
+            ? t(batchTarget ? 'serverNode.confirmMigration' : 'serverNode.confirmUnbind')
+            : t('common.confirm')}
+          disabled={bindDisabled}
+          saving={batchUpdateMutation.isPending}
+          onCancel={() => setBatchMachineOpen(false)}
+          onSubmit={(guard) => {
+            if (bindDisabled || bindingInFlight.current) return;
+            bindingInFlight.current = true;
+            batchUpdateMutation.mutate({ ids: selectedIds, machine_id: batchTarget, ...guard });
+          }}
+        >
+          {(busy) => (
+            <Select value={batchMachineId} onValueChange={setBatchMachineId} disabled={busy}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">{t('serverNode.unboundMachine')}</SelectItem>
                 {(machinesQuery.data ?? []).map((m) => (
-                  <SelectItem key={m.id} value={String(m.id)}>
-                    #{m.id} {m.name}
+                  <SelectItem key={m.id} value={String(m.id)} disabled={blocksBinding(m, selectedNodes)}>
+                    #{m.id} {m.name}{m.is_active === false && ' · ' + t('serverNode.inactiveMachine')}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setBatchMachineOpen(false)}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                disabled={bindDisabled}
-                onClick={() => {
-                  if (bindDisabled || bindingInFlight.current) return;
-                  bindingInFlight.current = true;
-                  batchUpdateMutation.mutate({
-                    ids: selectedIds,
-                    machine_id: batchMachineId === 'none' ? null : Number(batchMachineId),
-                  });
-                }}
-              >
-                {t('common.confirm')}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+          )}
+        </BindingDialog>
+      )}
 
       <ConfirmDialog
         open={Boolean(deletingNode)}

@@ -28,6 +28,7 @@ jobs:
       - run: npm --prefix admin-frontend ci && npm --prefix admin-frontend run typecheck && npm --prefix admin-frontend run build:public
       - run: npm --prefix admin-frontend run test:plugins
       - run: npm --prefix admin-frontend run test:node-versions
+      - run: npm --prefix admin-frontend run test:node-binding
       - run: npm --prefix admin-frontend run test:appearance
       - name: Verify the source archive contains the current admin build
         run: |
@@ -44,5 +45,6 @@ jobs:
       - run: composer install --no-interaction --prefer-dist --no-progress --no-security-blocking
       - run: mkdir -p bootstrap/cache storage/framework/cache/data storage/framework/sessions storage/framework/views && touch database/database.sqlite
       - run: php scripts/check-appearance-runtime.php
+      - run: python3 scripts/test-node-gateway.py
       - run: vendor/bin/phpunit
       - run: bash -n install.sh && python3 scripts/test-release-installer.py

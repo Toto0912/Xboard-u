@@ -6,8 +6,10 @@ use App\Exceptions\ApiException;
 use App\Models\Server as ServerModel;
 use App\Models\ServerMachine;
 use App\Services\ServerService;
+use App\Support\NodeCredential;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * V2 server middleware: machine-token or server-token auth, no node_type.
@@ -29,7 +31,8 @@ class ServerV2
     {
         $isHandshake = $request->is('*/server/handshake') || $request->is('api/v2/server/handshake');
 
-        $request->validate([
+        $input = NodeCredential::validationInput($request);
+        Validator::make($input, [
             'token' => [
                 'string', 'required',
                 function ($attribute, $value, $fail) {
@@ -39,7 +42,7 @@ class ServerV2
                 },
             ],
             'node_id' => $isHandshake ? 'nullable' : 'required',
-        ]);
+        ])->validate();
 
         $nodeId = $request->input('node_id');
         if ($nodeId === null || $nodeId === '') {
@@ -58,13 +61,14 @@ class ServerV2
     {
         $isHandshake = $request->is('*/server/handshake') || $request->is('api/v2/server/handshake');
 
-        $request->validate([
+        $input = NodeCredential::validationInput($request);
+        Validator::make($input, [
             'machine_id' => 'required|integer',
             'token' => 'required|string',
             'node_id' => $isHandshake ? 'nullable|integer|min:1' : 'required|integer|min:1',
-        ]);
+        ])->validate();
 
-        $machine = ServerMachine::findWithToken((int) $request->input('machine_id'), $request->input('token'));
+        $machine = ServerMachine::findWithToken((int) $request->input('machine_id'), $input['token']);
 
         if (!$machine) {
             throw new ApiException('Machine not found or invalid token', 401);

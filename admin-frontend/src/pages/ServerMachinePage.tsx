@@ -218,15 +218,19 @@ export default function ServerMachinePage() {
     }
   };
 
+  const notifyReactivated = () => toast.success(t('serverMachine.reactivated'), { duration: 6000 });
+
   const saveMutation = useMutation({
     mutationFn: saveServerMachine,
-    onSuccess: (data) => {
+    onMutate: ({ id, is_active }) => editing?.is_active === false && editing.id === id && is_active === true,
+    onSuccess: (data, _, reactivated) => {
       void queryClient.invalidateQueries({ queryKey: ['server-machines'] });
       if (typeof data === 'object' && data !== null && 'token' in data) {
         setCreatedResult(data);
         toast.success(t('serverMachine.createSuccess'));
       } else {
-        toast.success(t('common.saveSuccess'));
+        if (reactivated) notifyReactivated();
+        else toast.success(t('common.saveSuccess'));
         setFormOpen(false);
       }
     },
@@ -235,8 +239,9 @@ export default function ServerMachinePage() {
   const toggleActiveMutation = useMutation({
     mutationFn: (m: ServerMachineItem) =>
       saveServerMachine({ id: m.id, name: m.name, is_active: !m.is_active }),
-    onSuccess: () => {
-      toast.success(t('common.operationSuccess'));
+    onSuccess: (_, machine) => {
+      if (machine.is_active) toast.success(t('common.operationSuccess'));
+      else notifyReactivated();
       void queryClient.invalidateQueries({ queryKey: ['server-machines'] });
     },
   });

@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\ServerSave;
 use App\Models\Server;
 use App\Models\ServerGroup;
+use App\Services\NodeMigration;
 use App\Services\ServerService;
 use App\Support\RealityDestProber;
 use App\Support\ServerCertificate;
@@ -29,6 +30,7 @@ class ManageController extends Controller
             $item['groups'] = collect($item['group_ids'] ?? [])->map(fn ($id) => $groups->get($id))
                 ->filter()->sortBy('id')->values();
             $data = $item->makeVisible('cdn_settings')->toArray();
+            $data['edit_revision'] = NodeMigration::editRevision($item);
             $data['dns_capability_pending'] = array_intersect($item->route_ids ?? [], $resolverIds)
                 && !\App\Support\PanelDnsRoute::confirmed($item);
             if (\App\Support\Hysteria2PortHopping::isHy2($data, $data['type'])) {
@@ -77,6 +79,18 @@ class ManageController extends Controller
         return $this->success(true);
     }
 
+    public function prepareMigration(Request $request)
+    {
+        return $this->success(NodeMigration::prepare($request));
+    }
+
+    public function migrationStatus(Request $request)
+    {
+        $params = $request->validate(['request_id' => ['required', 'string', 'regex:/\A[0-9a-f]{32}\z/']]);
+        return $this->success(NodeMigration::status($request, $params['request_id']))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function save(ServerSave $request)
     {
         $params = \App\Support\CustomKernelConfig::preserveObjects($request->validated(), $request->getContent());
@@ -102,6 +116,7 @@ class ManageController extends Controller
             if ($request->input('id')) {
                 $server = Server::query()->lockForUpdate()->find($request->input('id'));
                 if (!$server) return $this->fail([400202, '服务器不存在']);
+                NodeMigration::guard($request, [$server], fullEdit: true);
                 if ($originalGroups !== null && array_key_exists('group_ids', $params)) {
                     $expected = Server::normalizeGroupIds($originalGroups);
                     $current = Server::normalizeGroupIds($server->group_ids);
@@ -126,26 +141,29 @@ class ManageController extends Controller
             'enabled' => 'nullable|boolean',
         ]);
 
-        $server = Server::find($request->id);
-        if (!$server) {
-            return $this->fail([400202, '服务器不存在']);
-        }
+        return DB::transaction(function () use ($request, $params) {
+            $server = Server::query()->lockForUpdate()->find($request->id);
+            if (!$server) {
+                return $this->fail([400202, '服务器不存在']);
+            }
 
-        if (array_key_exists('show', $params)) {
-            $server->show = (int) $params['show'];
-        }
-        if (array_key_exists('machine_id', $params)) {
-            $server->machine_id = $params['machine_id'] ?: null;
-        }
-        if (array_key_exists('enabled', $params)) {
-            $server->enabled = (bool) $params['enabled'];
-        }
+            NodeMigration::guard($request, [$server]);
+            if (array_key_exists('show', $params)) {
+                $server->show = (int) $params['show'];
+            }
+            if (array_key_exists('machine_id', $params)) {
+                $server->machine_id = $params['machine_id'] ?: null;
+            }
+            if (array_key_exists('enabled', $params)) {
+                $server->enabled = (bool) $params['enabled'];
+            }
 
-        if (!$server->save()) {
-            return $this->fail([500, '保存失败']);
-        }
+            if (!$server->save()) {
+                return $this->fail([500, '保存失败']);
+            }
 
-        return $this->success(true);
+            return $this->success(true);
+        }, 3);
     }
 
     /**
@@ -294,15 +312,16 @@ class ManageController extends Controller
         }
 
         try {
-            $servers = Server::whereIn('id', $ids)->get();
-            DB::transaction(function () use ($servers, $update) {
+            DB::transaction(function () use ($request, $ids, $update) {
+                $servers = Server::whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
+                NodeMigration::guard($request, $servers);
                 /** @var Server $server */
                 foreach ($servers as $server) {
                     $server->update($update);
                 }
-            });
+            }, 3);
             return $this->success(true);
-        } catch (\App\Exceptions\ApiException $e) {
+        } catch (\App\Exceptions\ApiException | \Illuminate\Validation\ValidationException $e) {
             throw $e;
         } catch (\Exception $e) {
             Log::error($e);

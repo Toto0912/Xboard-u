@@ -86,6 +86,8 @@ class AdminRoute
                 'prefix' => 'server/manage'
             ], function ($router) {
                 $router->get('/getNodes', [ManageController::class, 'getNodes']);
+                $router->post('/prepareMigration', [ManageController::class, 'prepareMigration']);
+                $router->get('/migrationStatus', [ManageController::class, 'migrationStatus']);
                 $router->post('/update', [ManageController::class, 'update']);
                 $router->post('/save', [ManageController::class, 'save']);
                 $router->post('/drop', [ManageController::class, 'drop']);

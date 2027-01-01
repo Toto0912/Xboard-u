@@ -1,4 +1,4 @@
-"""Build the redistributable Aurora examples using only the Python standard library."""
+"""Build the current Aurora theme using only the Python standard library."""
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -41,7 +41,12 @@ def write_package(package: Path, config: bytes, scripts: dict) -> None:
         raise ValueError(f"{package.name} exceeds the 2 MiB example budget")
 
 
-def build(directory: Path) -> None:
+def build(directory: Path, *, test_fixtures: bool = False) -> None:
+    directory = directory.resolve()
+    if test_fixtures:
+        repo = ROOT.parents[1]
+        if directory == repo or repo in directory.parents:
+            raise ValueError("Build test fixtures in a fresh directory outside the repository")
     source = ROOT / "Aurora"
     original = (source / "config.json").read_bytes()
     base = json.loads(original, object_pairs_hook=unique_keys)
@@ -70,9 +75,12 @@ def build(directory: Path) -> None:
     # Keep 1.3.0 reproducible and share the unchanged lens and menu animation modules.
     scripts = {name: ROOT / "aurora-motion" / name for name in SCRIPTS}
     updated = {**scripts, **{name: ROOT / "aurora-controls" / name for name in ("theme.js", "lib/rain.js")}}
-    directory.mkdir(exist_ok=True, parents=True)
+    targets = [(latest, updated)]
+    if test_fixtures:
+        targets = [(base, {}), (merged, {}), ({**merged, **motion}, scripts)]
+    directory.mkdir(exist_ok=not test_fixtures, parents=True)
     lines = []
-    for config, modules in [(base, {}), (merged, {}), ({**merged, **motion}, scripts), (latest, updated)]:
+    for config, modules in targets:
         name = f"aurora-{version(config)}.zip"
         package = directory / name
         data = original if config is base else (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -86,5 +94,10 @@ def build(directory: Path) -> None:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "packages")
-    build(parser.parse_args().output)
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument("--output", type=Path, default=ROOT / "packages",
+                             help="Output directory for the current release")
+    destination.add_argument("--test-fixtures", type=Path, metavar="DIR",
+                             help="Rebuild older versions only for upgrade tests in a new directory outside the repository")
+    args = parser.parse_args()
+    build(args.test_fixtures or args.output, test_fixtures=args.test_fixtures is not None)
